@@ -1,3 +1,4 @@
+import type { MembershipAudience } from './membership-audience';
 import type { MembershipBenefitItem } from './membership-benefit-item';
 import type { MembershipCategory } from './membership-category';
 
@@ -8,4 +9,5 @@ export interface AdminMembershipPlanMutation {
   benefits?: MembershipBenefitItem[] | null;
   status: 'active' | 'inactive' | 'disabled';
   category: MembershipCategory;
+  audience: MembershipAudience;
 }

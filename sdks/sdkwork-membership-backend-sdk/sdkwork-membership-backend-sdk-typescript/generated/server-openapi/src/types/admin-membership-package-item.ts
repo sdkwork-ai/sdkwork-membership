@@ -1,3 +1,4 @@
+import type { MembershipAudience } from './membership-audience';
 import type { MembershipCategory } from './membership-category';
 
 export interface AdminMembershipPackageItem {
@@ -15,4 +16,7 @@ export interface AdminMembershipPackageItem {
   createdAt?: string;
   updatedAt?: string;
   category: MembershipCategory;
+  audience: MembershipAudience;
+  /** Purchase recurrence cycle. `once` is a one-time purchase (no renewal), `day`/`week` are prepaid passes, and `month`/`quarter`/`year` are recurring subscriptions. Omitting it on a mutation keeps the duration-derived default, which never implies `once`. */
+  billingCycle: 'once' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 }

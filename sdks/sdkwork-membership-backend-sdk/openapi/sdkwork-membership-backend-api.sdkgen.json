@@ -31,6 +31,27 @@
             }
           },
           {
+            "name": "audience",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipAudience"
+            }
+          },
+          {
+            "name": "purchase_model",
+            "in": "query",
+            "required": false,
+            "description": "Derived purchase-model filter. `subscription` matches plans with at least one renewing package cycle, `one_time` matches plans with at least one non-renewing cycle (`once`/`day`/`week`). A plan sold both ways matches both values.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "subscription",
+                "one_time"
+              ]
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -480,6 +501,14 @@
             }
           },
           {
+            "name": "audience",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipAudience"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -926,6 +955,14 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/MembershipCategory"
+            }
+          },
+          {
+            "name": "audience",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipAudience"
             }
           },
           {
@@ -2466,7 +2503,10 @@
           "name",
           "rank",
           "benefits",
-          "status"
+          "status",
+          "audience",
+          "packageCount",
+          "billingCycles"
         ],
         "properties": {
           "id": {
@@ -2509,12 +2549,29 @@
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
           },
+          "audience": {
+            "$ref": "#/components/schemas/MembershipAudience"
+          },
           "description": {
             "type": [
               "string",
               "null"
             ],
             "description": "Plan description; auto-provisioned placeholders carry an Auto-provisioned marker."
+          },
+          "packageCount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Number of non-disabled packages that sell this plan."
+          },
+          "billingCycles": {
+            "type": "array",
+            "description": "Distinct billing cycles (`once` | `day` | `week` | `month` | `quarter` | `year`) of the package groups that sell this plan, in canonical order.",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -2532,7 +2589,9 @@
           "currencyCode",
           "durationDays",
           "discount",
-          "status"
+          "status",
+          "audience",
+          "billingCycle"
         ],
         "properties": {
           "id": {
@@ -2587,6 +2646,21 @@
           },
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
+          },
+          "audience": {
+            "$ref": "#/components/schemas/MembershipAudience"
+          },
+          "billingCycle": {
+            "type": "string",
+            "description": "Purchase recurrence cycle. `once` is a one-time purchase (no renewal), `day`/`week` are prepaid passes, and `month`/`quarter`/`year` are recurring subscriptions. Omitting it on a mutation keeps the duration-derived default, which never implies `once`.",
+            "enum": [
+              "once",
+              "day",
+              "week",
+              "month",
+              "quarter",
+              "year"
+            ]
           }
         }
       },
@@ -2601,7 +2675,8 @@
           "billingCycle",
           "durationDays",
           "sortWeight",
-          "status"
+          "status",
+          "audience"
         ],
         "properties": {
           "id": {
@@ -2644,6 +2719,9 @@
           },
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
+          },
+          "audience": {
+            "$ref": "#/components/schemas/MembershipAudience"
           }
         }
       },
@@ -2719,7 +2797,8 @@
           "code",
           "name",
           "rank",
-          "status"
+          "status",
+          "audience"
         ],
         "properties": {
           "code": {
@@ -2755,6 +2834,9 @@
           },
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
+          },
+          "audience": {
+            "$ref": "#/components/schemas/MembershipAudience"
           }
         }
       },
@@ -2768,7 +2850,8 @@
           "billingCycle",
           "durationDays",
           "sortWeight",
-          "status"
+          "status",
+          "audience"
         ],
         "properties": {
           "code": {
@@ -2810,6 +2893,9 @@
           },
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
+          },
+          "audience": {
+            "$ref": "#/components/schemas/MembershipAudience"
           }
         }
       },
@@ -2838,6 +2924,18 @@
           },
           "planId": {
             "type": "string"
+          },
+          "billingCycle": {
+            "type": "string",
+            "description": "Purchase recurrence cycle. `once` is a one-time purchase (no renewal), `day`/`week` are prepaid passes, and `month`/`quarter`/`year` are recurring subscriptions. Omitting it on a mutation keeps the duration-derived default, which never implies `once`.",
+            "enum": [
+              "once",
+              "day",
+              "week",
+              "month",
+              "quarter",
+              "year"
+            ]
           },
           "name": {
             "type": "string",
@@ -3183,13 +3281,20 @@
           "packageGroupStatuses",
           "billingCycles",
           "benefitTypes",
-          "subscriptionStatuses"
+          "subscriptionStatuses",
+          "audiences"
         ],
         "properties": {
           "categories": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MembershipCategory"
+            }
+          },
+          "audiences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipAudience"
             }
           },
           "planStatuses": {
@@ -3392,6 +3497,14 @@
             }
           }
         ]
+      },
+      "MembershipAudience": {
+        "type": "string",
+        "enum": [
+          "personal",
+          "team"
+        ],
+        "description": "Membership catalog audience. `personal` catalog rows serve a single user; `team` rows serve an organization with licensed seats. App catalog reads default to `personal`; admin reads return every audience unless filtered."
       }
     }
   }

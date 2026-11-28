@@ -27,10 +27,12 @@ use crate::shared::{
     DEFAULT_CATALOG_TENANT_ID, POINTS_ASSET_CODE, POINTS_CURRENCY_CODE,
 };
 use crate::{
-    is_valid_membership_seat_policy, AdminMembershipEntitlementItem, AdminMembershipFuture,
-    AdminMembershipMemberItem, AdminMembershipPackageGroupItem, AdminMembershipPackageItem,
-    AdminMembershipPlanItem, AdminMembershipStore, AdminTeamSubscriptionItem,
-    AppMembershipBenefitItem, AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
+    default_billing_cycle_for_duration, is_valid_membership_billing_cycle,
+    is_valid_membership_seat_policy, plan_audience_change_conflicts,
+    AdminMembershipEntitlementItem, AdminMembershipFuture, AdminMembershipMemberItem,
+    AdminMembershipPackageGroupItem, AdminMembershipPackageItem, AdminMembershipPlanItem,
+    AdminMembershipStore, AdminTeamSubscriptionItem, AppMembershipBenefitItem,
+    AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
     AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipListQuery,
     AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPlanItem,
     AppMembershipPointsBalanceResponse, AppMembershipPointsHistoryItem,
@@ -38,17 +40,16 @@ use crate::{
     AppMembershipPurchaseOutcome, AppMembershipReadFuture, AppMembershipResult,
     AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope,
     AssignTeamSeatCommand, BindTeamSubscriptionCommand, ConsumeSubscriptionQuotaCommand,
-    CouponSubscriptionFulfillmentOutcome,
-    CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
-    CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
-    DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
-    FeatureAccessCheckOutcome, FeatureAccessCheckQuery, FulfillMembershipPurchaseCommand,
-    FulfillMembershipPurchaseOutcome, FulfillPaidMembershipPurchaseCommand,
-    GrantCouponSubscriptionCommand, ListAdminMembershipEntitlementsQuery,
-    ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
-    ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery,
-    ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome,
-    RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
+    CouponSubscriptionFulfillmentOutcome, CreateAdminMembershipPackageCommand,
+    CreateAdminMembershipPackageGroupCommand, CreateAdminMembershipPlanCommand,
+    DeleteAdminMembershipPackageCommand, DeleteAdminMembershipPackageGroupCommand,
+    DeleteAdminMembershipPlanCommand, FeatureAccessCheckOutcome, FeatureAccessCheckQuery,
+    FulfillMembershipPurchaseCommand, FulfillMembershipPurchaseOutcome,
+    FulfillPaidMembershipPurchaseCommand, GrantCouponSubscriptionCommand,
+    ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
+    ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
+    ListAdminMembershipPlansQuery, ListAdminTeamSubscriptionsQuery,
+    MembershipLifecycleSweepOutcome, RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
     RetrieveAdminMembershipMemberQuery, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
     SubscriptionQuotaConsumptionOutcome, SubscriptionQuotaRechargeFuture,
     SubscriptionQuotaRechargeOutcome, TeamSeatAssignment, TeamSeatReconciliation, TeamSeatsQuery,
@@ -947,11 +948,31 @@ async fn list_admin_membership_plans(
         WHERE p.tenant_id = $1
           AND ($2 IS NULL OR p.category = $2)
           AND ($3 IS NULL OR p.status = $3)
+          AND ($4 IS NULL OR p.audience = $4)
+          AND ($5 IS NULL OR EXISTS (
+              SELECT 1
+              FROM membership_package mp
+              JOIN membership_package_group g
+                ON g.id = mp.package_group_id
+               AND g.tenant_id = mp.tenant_id
+              WHERE mp.plan_id = p.id
+                AND mp.tenant_id = p.tenant_id
+                AND mp.status <> 'disabled'
+                AND CASE
+                      WHEN $5 = 'one_time'
+                        THEN COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             IN ('once', 'day', 'week')
+                      ELSE COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             NOT IN ('once', 'day', 'week')
+                    END
+          ))
         "#,
     )
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
+    .bind(query.purchase_model.as_deref())
     .fetch_one(pool)
     .await
     .map_err(sql_error)?;
@@ -963,13 +984,33 @@ async fn list_admin_membership_plans(
         WHERE p.tenant_id = $1
           AND ($2 IS NULL OR p.category = $2)
           AND ($3 IS NULL OR p.status = $3)
+          AND ($4 IS NULL OR p.audience = $4)
+          AND ($5 IS NULL OR EXISTS (
+              SELECT 1
+              FROM membership_package mp
+              JOIN membership_package_group g
+                ON g.id = mp.package_group_id
+               AND g.tenant_id = mp.tenant_id
+              WHERE mp.plan_id = p.id
+                AND mp.tenant_id = p.tenant_id
+                AND mp.status <> 'disabled'
+                AND CASE
+                      WHEN $5 = 'one_time'
+                        THEN COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             IN ('once', 'day', 'week')
+                      ELSE COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             NOT IN ('once', 'day', 'week')
+                    END
+          ))
         ORDER BY p.rank ASC, p.plan_no ASC
-        LIMIT $4 OFFSET $5
+        LIMIT $6 OFFSET $7
         "#,
     )
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
+    .bind(query.purchase_model.as_deref())
     .bind(page_size)
     .bind(offset)
     .fetch_all(pool)
@@ -995,7 +1036,25 @@ async fn list_admin_membership_plans(
             CAST(p.rank AS INTEGER) AS rank,
             p.status,
             p.category AS category,
+            p.audience AS audience,
             p.description AS description,
+            CAST((
+                SELECT COUNT(*)
+                FROM membership_package mp
+                WHERE mp.plan_id = p.id
+                  AND mp.tenant_id = p.tenant_id
+                  AND mp.status <> 'disabled'
+            ) AS INTEGER) AS package_count,
+            COALESCE((
+                SELECT array_agg(DISTINCT COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle))
+                FROM membership_package mp
+                JOIN membership_package_group g
+                  ON g.id = mp.package_group_id
+                 AND g.tenant_id = mp.tenant_id
+                WHERE mp.plan_id = p.id
+                  AND mp.tenant_id = p.tenant_id
+                  AND mp.status <> 'disabled'
+            ), ARRAY[]::text[]) AS billing_cycles,
             CAST(p.created_at AS TEXT) AS created_at,
             CAST(p.updated_at AS TEXT) AS updated_at,
             b.id AS plan_benefit_id,
@@ -1040,9 +1099,9 @@ async fn create_admin_membership_plan(
     sqlx::query(
         r#"
         INSERT INTO membership_plan
-            (id, tenant_id, organization_id, category, plan_no, plan_code, name, rank, description, status, created_at, updated_at)
+            (id, tenant_id, organization_id, category, audience, plan_no, plan_code, name, rank, description, status, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $4, $5, $5, $6, $7, NULL, $8, $9::timestamptz, $9::timestamptz)
+            ($1, $2, $3, $4, $10, $5, $5, $6, $7, NULL, $8, $9::timestamptz, $9::timestamptz)
         "#,
     )
     .bind(&command.plan_id)
@@ -1054,6 +1113,7 @@ async fn create_admin_membership_plan(
     .bind(command.input.rank)
     .bind(&command.input.status)
     .bind(&command.requested_at)
+    .bind(&command.input.audience)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to create membership plan", error))?;
@@ -1078,6 +1138,53 @@ async fn create_admin_membership_plan(
     )
     .await?;
     load_admin_membership_plan(pool, command.subject.tenant_id, &command.plan_id).await
+}
+
+/// Rejects an audience change on a plan that still has sellable packages.
+///
+/// A package inherits its audience from its billing-period group and must match
+/// the audience of the plan it sells (enforced by
+/// [`validate_package_catalog_consistency`]). Flipping the plan audience while
+/// packages remain would leave a catalog that can no longer be edited without
+/// failing validation, so the change is refused with an actionable message
+/// instead of silently desynchronising the price list.
+async fn guard_plan_audience_change(
+    pool: &PgPool,
+    tenant_id: &str,
+    plan_id: &str,
+    requested_audience: &str,
+) -> AppMembershipResult<()> {
+    let row = sqlx::query(
+        r#"
+        SELECT COALESCE(audience, 'personal') AS audience,
+               (
+                 SELECT COUNT(*)
+                 FROM membership_package mp
+                 WHERE mp.plan_id = p.id
+                   AND mp.tenant_id = p.tenant_id
+                   AND mp.status <> 'disabled'
+               ) AS package_count
+        FROM membership_plan p
+        WHERE p.tenant_id = $1
+          AND p.id = $2
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(plan_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(sql_error)?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let current_audience = string_cell(&row, "audience");
+    let package_count = integer_cell(&row, "package_count");
+    if plan_audience_change_conflicts(&current_audience, requested_audience, package_count) {
+        return Err(CommerceServiceError::validation(format!(
+            "membership plan audience cannot change from `{current_audience}` to `{requested_audience}` while {package_count} package(s) still sell it; move or disable those packages first"
+        )));
+    }
+    Ok(())
 }
 
 async fn update_admin_membership_plan(
@@ -1106,6 +1213,7 @@ async fn update_admin_membership_plan(
     .map_err(sql_error)?
     .ok_or_else(|| CommerceServiceError::not_found("membership plan was not found"))?;
     let plan_id = string_cell(&row, "id");
+    guard_plan_audience_change(pool, &tenant_id, &plan_id, &command.input.audience).await?;
     let plan_version_id = ensure_admin_membership_plan_version(
         pool,
         &tenant_id,
@@ -1124,10 +1232,11 @@ async fn update_admin_membership_plan(
             rank = $3,
             status = $4,
             category = $5,
+            audience = $9,
             updated_at = $6::timestamptz
         WHERE id = $7
           AND tenant_id = $8
-          AND (organization_id = $9 OR organization_id = '0')
+          AND (organization_id = $10 OR organization_id = '0')
         "#,
     )
     .bind(&command.input.code)
@@ -1138,6 +1247,7 @@ async fn update_admin_membership_plan(
     .bind(&command.requested_at)
     .bind(&plan_id)
     .bind(&tenant_id)
+    .bind(&command.input.audience)
     .bind(&organization_id)
     .execute(pool)
     .await
@@ -1203,6 +1313,7 @@ async fn list_admin_membership_packages(
           AND ($3 IS NULL OR package_group_id = $3)
           AND ($4 IS NULL OR plan_id = $4)
           AND ($5 IS NULL OR status = $5)
+          AND ($6 IS NULL OR audience = $6)
         "#,
     )
     .bind(&tenant_id)
@@ -1210,14 +1321,15 @@ async fn list_admin_membership_packages(
     .bind(query.package_group_id.as_deref())
     .bind(query.plan_id.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
     .fetch_one(pool)
     .await
     .map_err(sql_error)?;
 
     let rows = sqlx::query(
         r#"
-        SELECT id, category, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
-               currency_code, duration_days AS duration_days, COALESCE(discount, 100)::bigint AS discount, status,
+        SELECT id, category, audience, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
+               currency_code, duration_days AS duration_days, recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
                CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at
         FROM membership_package
         WHERE tenant_id = $1
@@ -1225,8 +1337,9 @@ async fn list_admin_membership_packages(
           AND ($3 IS NULL OR package_group_id = $3)
           AND ($4 IS NULL OR plan_id = $4)
           AND ($5 IS NULL OR status = $5)
+          AND ($6 IS NULL OR audience = $6)
         ORDER BY sort_weight ASC, external_id ASC, id ASC
-        LIMIT $6 OFFSET $7
+        LIMIT $7 OFFSET $8
         "#,
     )
     .bind(&tenant_id)
@@ -1234,6 +1347,7 @@ async fn list_admin_membership_packages(
     .bind(query.package_group_id.as_deref())
     .bind(query.plan_id.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
     .bind(params.page_size)
     .bind(params.offset)
     .fetch_all(pool)
@@ -1267,30 +1381,34 @@ async fn list_admin_membership_package_groups(
         WHERE tenant_id = $1
           AND ($2 IS NULL OR category = $2)
           AND ($3 IS NULL OR status = $3)
+          AND ($4 IS NULL OR audience = $4)
         "#,
     )
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
     .fetch_one(pool)
     .await
     .map_err(sql_error)?;
 
     let rows = sqlx::query(
         r#"
-        SELECT id, category, group_no, name, description, billing_cycle, duration_days,
+        SELECT id, category, audience, group_no, name, description, billing_cycle, duration_days,
                sort_weight, status
         FROM membership_package_group
         WHERE tenant_id = $1
           AND ($2 IS NULL OR category = $2)
           AND ($3 IS NULL OR status = $3)
+          AND ($4 IS NULL OR audience = $4)
         ORDER BY sort_weight ASC, external_id ASC, id ASC
-        LIMIT $4 OFFSET $5
+        LIMIT $5 OFFSET $6
         "#,
     )
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
+    .bind(query.audience.as_deref())
     .bind(params.page_size)
     .bind(params.offset)
     .fetch_all(pool)
@@ -1313,9 +1431,9 @@ async fn create_admin_membership_package_group(
     sqlx::query(
         r#"
         INSERT INTO membership_package_group
-            (id, tenant_id, organization_id, category, external_id, group_no, name, description, billing_cycle, duration_days, display_channel, sort_weight, status, created_at, updated_at)
+            (id, tenant_id, organization_id, category, audience, external_id, group_no, name, description, billing_cycle, duration_days, display_channel, sort_weight, status, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'app', $11, $12, $13::timestamptz, $13::timestamptz)
+            ($1, $2, $3, $4, $14, $5, $6, $7, $8, $9, $10, 'app', $11, $12, $13::timestamptz, $13::timestamptz)
         "#,
     )
     .bind(&command.package_group_id)
@@ -1326,11 +1444,12 @@ async fn create_admin_membership_package_group(
     .bind(&command.input.code)
     .bind(&command.input.name)
     .bind(command.input.description.as_deref())
-    .bind(recurrence_cycle_from_duration(command.input.duration_days))
+    .bind(&command.input.billing_cycle)
     .bind(command.input.duration_days)
     .bind(command.input.sort_weight)
     .bind(&command.input.status)
     .bind(&command.requested_at)
+    .bind(&command.input.audience)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to create membership package group", error))?;
@@ -1356,6 +1475,7 @@ async fn update_admin_membership_package_group(
             sort_weight = $6,
             status = $7,
             category = $8,
+            audience = $12,
             updated_at = $9::timestamptz
         WHERE id = $10
           AND tenant_id = $11
@@ -1364,7 +1484,7 @@ async fn update_admin_membership_package_group(
     .bind(&command.input.code)
     .bind(&command.input.name)
     .bind(command.input.description.as_deref())
-    .bind(recurrence_cycle_from_duration(command.input.duration_days))
+    .bind(&command.input.billing_cycle)
     .bind(command.input.duration_days)
     .bind(command.input.sort_weight)
     .bind(&command.input.status)
@@ -1372,6 +1492,7 @@ async fn update_admin_membership_package_group(
     .bind(&command.requested_at)
     .bind(&package_group_id)
     .bind(&tenant_id)
+    .bind(&command.input.audience)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to update membership package group", error))?;
@@ -1419,17 +1540,21 @@ async fn create_admin_membership_package(
         &command.requested_at,
     )
     .await?;
+    // A package inherits its audience from the plan it sells: an auto-created
+    // package group must carry the same audience so the catalog stays coherent.
+    let plan_audience = admin_plan_audience(pool, &tenant_id, &command.input.plan_id).await?;
     ensure_admin_package_group_exists(
         pool,
         &tenant_id,
         &organization_id,
         &command.input.package_group_id,
         &command.input.category,
+        &plan_audience,
         command.input.duration_days,
         &command.requested_at,
     )
     .await?;
-    validate_package_category_consistency(
+    let package_audience = validate_package_catalog_consistency(
         pool,
         &tenant_id,
         &command.input.package_group_id,
@@ -1459,11 +1584,12 @@ async fn create_admin_membership_package(
     sqlx::query(
         r#"
         INSERT INTO membership_package
-            (id, tenant_id, organization_id, category, external_id, package_no, package_group_id, plan_id, plan_version_id, sku_id, name, description, price_amount, original_price_amount, currency_code, point_amount, discount, duration_days, recurrence_cycle, sort_weight, recommended, status, starts_at, ends_at, created_at, updated_at)
+            (id, tenant_id, organization_id, category, audience, external_id, package_no, package_group_id, plan_id, plan_version_id, sku_id, name, description, price_amount, original_price_amount, currency_code, point_amount, discount, duration_days, recurrence_cycle, sort_weight, recommended, status, starts_at, ends_at, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $18, $4, $5, $6, $7, $16, $8, $9, NULL, $10, NULL, $11, 0, $17, $12, $15, $4, 0, $13, NULL, NULL, $14::timestamptz, $14::timestamptz)
+            ($1, $2, $3, $18, $19, $4, $5, $6, $7, $16, $8, $9, NULL, $10, NULL, $11, 0, $17, $12, $15, $4, 0, $13, NULL, NULL, $14::timestamptz, $14::timestamptz)
         ON CONFLICT (tenant_id, organization_id, package_no) DO UPDATE SET
             category = excluded.category,
+            audience = excluded.audience,
             package_group_id = excluded.package_group_id,
             plan_id = excluded.plan_id,
             plan_version_id = excluded.plan_version_id,
@@ -1495,10 +1621,11 @@ async fn create_admin_membership_package(
     .bind(command.input.duration_days)
     .bind(&command.input.status)
     .bind(&command.requested_at)
-    .bind(recurrence_cycle_from_duration(command.input.duration_days))
+    .bind(&command.input.billing_cycle)
     .bind(plan_version_id)
     .bind(command.input.discount)
     .bind(&command.input.category)
+    .bind(&package_audience)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to create membership package", error))?;
@@ -1530,17 +1657,19 @@ async fn update_admin_membership_package(
         &command.requested_at,
     )
     .await?;
+    let plan_audience = admin_plan_audience(pool, &tenant_id, &command.input.plan_id).await?;
     ensure_admin_package_group_exists(
         pool,
         &tenant_id,
         &organization_id,
         &command.input.package_group_id,
         &command.input.category,
+        &plan_audience,
         command.input.duration_days,
         &command.requested_at,
     )
     .await?;
-    validate_package_category_consistency(
+    let package_audience = validate_package_catalog_consistency(
         pool,
         &tenant_id,
         &command.input.package_group_id,
@@ -1593,9 +1722,11 @@ async fn update_admin_membership_package(
             price_amount = $7,
             currency_code = $8,
             duration_days = $9,
+            recurrence_cycle = $18,
             discount = $10,
             status = $11,
             category = $12,
+            audience = $17,
             updated_at = $13::timestamptz
         WHERE id = $14
           AND tenant_id = $15
@@ -1618,6 +1749,8 @@ async fn update_admin_membership_package(
     .bind(&package_id)
     .bind(&tenant_id)
     .bind(&organization_id)
+    .bind(&package_audience)
+    .bind(&command.input.billing_cycle)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to update membership package", error))?;
@@ -2001,7 +2134,25 @@ async fn load_admin_membership_plan(
             CAST(p.rank AS INTEGER) AS rank,
             p.status,
             p.category AS category,
+            p.audience AS audience,
             p.description AS description,
+            CAST((
+                SELECT COUNT(*)
+                FROM membership_package mp
+                WHERE mp.plan_id = p.id
+                  AND mp.tenant_id = p.tenant_id
+                  AND mp.status <> 'disabled'
+            ) AS INTEGER) AS package_count,
+            COALESCE((
+                SELECT array_agg(DISTINCT COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle))
+                FROM membership_package mp
+                JOIN membership_package_group g
+                  ON g.id = mp.package_group_id
+                 AND g.tenant_id = mp.tenant_id
+                WHERE mp.plan_id = p.id
+                  AND mp.tenant_id = p.tenant_id
+                  AND mp.status <> 'disabled'
+            ), ARRAY[]::text[]) AS billing_cycles,
             CAST(p.created_at AS TEXT) AS created_at,
             CAST(p.updated_at AS TEXT) AS updated_at,
             b.id AS plan_benefit_id,
@@ -2047,8 +2198,8 @@ async fn load_admin_membership_package(
     let tenant_id = tenant_id_text(tenant_id);
     let row = sqlx::query(
         r#"
-        SELECT id, category, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
-               currency_code, duration_days AS duration_days, COALESCE(discount, 100)::bigint AS discount, status,
+        SELECT id, category, audience, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
+               currency_code, duration_days AS duration_days, recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
                CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at
         FROM membership_package
         WHERE tenant_id = $1
@@ -2073,7 +2224,7 @@ async fn load_admin_membership_package_group(
     let tenant_id = tenant_id_text(tenant_id);
     let row = sqlx::query(
         r#"
-        SELECT id, category, group_no, name, description, billing_cycle, duration_days,
+        SELECT id, category, audience, group_no, name, description, billing_cycle, duration_days,
                sort_weight, status
         FROM membership_package_group
         WHERE tenant_id = $1
@@ -2355,6 +2506,7 @@ async fn ensure_admin_package_group_exists(
     organization_id: &str,
     package_group_id: &str,
     category: &str,
+    audience: &str,
     duration_days: i64,
     requested_at: &str,
 ) -> AppMembershipResult<()> {
@@ -2373,9 +2525,9 @@ async fn ensure_admin_package_group_exists(
     sqlx::query(
         r#"
         INSERT INTO membership_package_group
-            (id, tenant_id, organization_id, category, external_id, group_no, name, description, billing_cycle, duration_days, display_channel, sort_weight, status, created_at, updated_at)
+            (id, tenant_id, organization_id, category, audience, external_id, group_no, name, description, billing_cycle, duration_days, display_channel, sort_weight, status, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'app', 0, 'inactive', $11::timestamptz, $11::timestamptz)
+            ($1, $2, $3, $4, $12, $5, $6, $7, $8, $9, $10, 'app', 0, 'inactive', $11::timestamptz, $11::timestamptz)
         ON CONFLICT (id) DO NOTHING
         "#,
     )
@@ -2390,26 +2542,35 @@ async fn ensure_admin_package_group_exists(
     .bind(recurrence_cycle_from_duration(duration_days))
     .bind(duration_days)
     .bind(requested_at)
+    .bind(audience)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to provision membership package group", error))?;
     Ok(())
 }
 
-/// Validates that a package's category is consistent with its package group
-/// and plan categories. Catalog classification must stay coherent within a
-/// plan family, so mismatches are rejected instead of silently mixing
-/// families on one package.
-async fn validate_package_category_consistency(
+/// Validates that a package's category and audience are consistent with its
+/// package group and plan, and returns the package audience.
+///
+/// Catalog classification must stay coherent within a plan family, so a
+/// category mismatch is rejected. Audience coherence matters just as much: a
+/// package binds "who can buy" (the plan audience) to "how it is sold" (the
+/// group billing cycle and audience), so a `team` plan sold through a
+/// `personal` group would be unbuyable. The package group owns the audience for
+/// the packages it contains, so the group value is the one returned.
+async fn validate_package_catalog_consistency(
     pool: &PgPool,
     tenant_id: &str,
     package_group_id: &str,
     plan_id: &str,
     category: &str,
-) -> AppMembershipResult<()> {
+) -> AppMembershipResult<String> {
     let row = sqlx::query(
         r#"
-        SELECT g.category AS group_category, p.category AS plan_category
+        SELECT g.category AS group_category,
+               COALESCE(g.audience, 'personal') AS group_audience,
+               p.category AS plan_category,
+               COALESCE(p.audience, 'personal') AS plan_audience
         FROM membership_package_group g
         CROSS JOIN membership_plan p
         WHERE g.tenant_id = $1
@@ -2426,7 +2587,7 @@ async fn validate_package_category_consistency(
     .await
     .map_err(sql_error)?;
     let Some(row) = row else {
-        return Ok(());
+        return Ok("personal".to_owned());
     };
     let group_category = string_cell(&row, "group_category");
     let plan_category = string_cell(&row, "plan_category");
@@ -2435,7 +2596,38 @@ async fn validate_package_category_consistency(
             "membership package category `{category}` must match its package group (`{group_category}`) and plan (`{plan_category}`)"
         )));
     }
-    Ok(())
+    let group_audience = string_cell(&row, "group_audience");
+    let plan_audience = string_cell(&row, "plan_audience");
+    if group_audience != plan_audience {
+        return Err(CommerceServiceError::validation(format!(
+            "membership package audience must match its package group (`{group_audience}`) and plan (`{plan_audience}`)"
+        )));
+    }
+    Ok(group_audience)
+}
+
+/// Reads the catalog audience of a plan (`personal` when the plan is missing).
+async fn admin_plan_audience(
+    pool: &PgPool,
+    tenant_id: &str,
+    plan_id: &str,
+) -> AppMembershipResult<String> {
+    let audience: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(audience, 'personal')
+        FROM membership_plan
+        WHERE tenant_id = $1
+          AND (id = $2 OR plan_no = $2)
+        ORDER BY CASE WHEN id = $2 THEN 0 ELSE 1 END
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(plan_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(sql_error)?;
+    Ok(audience.unwrap_or_else(|| "personal".to_owned()))
 }
 
 // The `external_id` columns are INT4: decode the MAX() result as i32 and
@@ -2514,6 +2706,7 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
             .or_insert_with(|| AdminMembershipPlanItem {
                 id,
                 category: string_cell(row, "category"),
+                audience: catalog_audience_cell(row, "audience"),
                 code: code.clone(),
                 name: string_cell(row, "name"),
                 rank: if rank == 0 {
@@ -2522,6 +2715,8 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
                     rank
                 },
                 benefits: Vec::new(),
+                package_count: integer_cell(row, "package_count"),
+                billing_cycles: canonical_billing_cycles_cell(row, "billing_cycles"),
                 description: optional_string_cell(row, "description"),
                 status: string_cell(row, "status"),
                 created_at: string_cell(row, "created_at"),
@@ -2544,9 +2739,12 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
 
 fn map_admin_package(row: &sqlx::postgres::PgRow) -> AdminMembershipPackageItem {
     let discount = integer_cell(row, "discount");
+    let duration_days = integer_cell(row, "duration_days");
     AdminMembershipPackageItem {
         id: string_cell(row, "id"),
         category: string_cell(row, "category"),
+        audience: catalog_audience_cell(row, "audience"),
+        billing_cycle: canonical_billing_cycle_cell(row, "billing_cycle", duration_days),
         external_id: integer_cell(row, "external_id"),
         code: string_cell(row, "package_no"),
         package_group_id: string_cell(row, "package_group_id"),
@@ -2558,7 +2756,7 @@ fn map_admin_package(row: &sqlx::postgres::PgRow) -> AdminMembershipPackageItem 
         )
         .unwrap_or_else(|_| string_cell(row, "price_amount")),
         currency_code: string_cell(row, "currency_code"),
-        duration_days: integer_cell(row, "duration_days"),
+        duration_days,
         // Reads fall back to no discount (100) whenever the column is missing
         // or carries an out-of-range value; clamping to the range would
         // silently turn bad data into a 1% price.
@@ -2577,6 +2775,7 @@ fn map_admin_package_group(row: &sqlx::postgres::PgRow) -> AdminMembershipPackag
     AdminMembershipPackageGroupItem {
         id: string_cell(row, "id"),
         category: string_cell(row, "category"),
+        audience: catalog_audience_cell(row, "audience"),
         code: string_cell(row, "group_no"),
         name: string_cell(row, "name"),
         description: optional_string_cell(row, "description"),
@@ -4816,7 +5015,9 @@ async fn persist_membership_subscription(
             .bind(command.subject.user_id)
             .fetch_one(&mut **tx)
             .await
-            .map_err(|error| store_error("failed to inspect active unbound team subscription", error))?;
+            .map_err(|error| {
+                store_error("failed to inspect active unbound team subscription", error)
+            })?;
             if existing_unbound {
                 return Err(CommerceServiceError::conflict(
                     "team_subscription_already_unbound: the caller already owns an unbound team subscription",
@@ -5580,7 +5781,8 @@ impl TeamSubscriptionRow {
             subscription_id: string_cell(row, "subscription_id"),
             plan_storage_id: string_cell(row, "plan_storage_id"),
             owner_user_id: string_cell(row, "owner_user_id"),
-            organization_binding_status: match string_cell(row, "organization_binding_status").as_str()
+            organization_binding_status: match string_cell(row, "organization_binding_status")
+                .as_str()
             {
                 "unbound" => "unbound".to_owned(),
                 _ => "bound".to_owned(),
@@ -5801,10 +6003,9 @@ async fn bind_team_subscription(
     }
     authorize_team_seat_management(organization_directory, &scope).await?;
 
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|error| store_error("failed to begin team organization bind transaction", error))?;
+    let mut tx = pool.begin().await.map_err(|error| {
+        store_error("failed to begin team organization bind transaction", error)
+    })?;
     // Owner-scoped advisory lock: two concurrent binds of the same buyer's
     // unbound purchase serialize instead of creating two bound subscriptions.
     let lock_key = stable_membership_i64_id(&format!(
@@ -7722,6 +7923,59 @@ fn optional_string_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<Str
 
 fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
     optional_string_cell(row, column).unwrap_or_default()
+}
+
+/// Reads a catalog audience column, defaulting to `personal` for rows written
+/// before the audience vocabulary existed.
+fn catalog_audience_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
+    let value = string_cell(row, column).trim().to_ascii_lowercase();
+    if value == "team" {
+        "team".to_owned()
+    } else {
+        "personal".to_owned()
+    }
+}
+
+/// Reads a single billing cycle, falling back to the cycle implied by the
+/// package duration when the column is missing or outside the vocabulary.
+fn canonical_billing_cycle_cell(
+    row: &sqlx::postgres::PgRow,
+    column: &str,
+    duration_days: i64,
+) -> String {
+    let value = string_cell(row, column).trim().to_ascii_lowercase();
+    if is_valid_membership_billing_cycle(&value) {
+        return value;
+    }
+    default_billing_cycle_for_duration(duration_days).to_owned()
+}
+
+/// Reads a `text[]` billing-cycle aggregate and returns it in canonical order
+/// (`once`, `day`, `week`, `month`, `quarter`, `year`) with unknown cycles last.
+fn canonical_billing_cycles_cell(row: &sqlx::postgres::PgRow, column: &str) -> Vec<String> {
+    let mut cycles = row
+        .try_get::<Vec<String>, _>(column)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|cycle| cycle.trim().to_ascii_lowercase())
+        .filter(|cycle| !cycle.is_empty())
+        .collect::<Vec<_>>();
+    cycles.sort_by_key(|cycle| billing_cycle_order(cycle));
+    cycles.dedup();
+    cycles
+}
+
+/// Canonical ordering weight for a billing cycle.
+fn billing_cycle_order(cycle: &str) -> u8 {
+    match cycle {
+        "once" => 0,
+        "day" => 1,
+        "week" => 2,
+        "month" => 3,
+        "quarter" => 4,
+        "year" => 5,
+        _ => 6,
+    }
 }
 
 fn integer_cell(row: &sqlx::postgres::PgRow, column: &str) -> i64 {

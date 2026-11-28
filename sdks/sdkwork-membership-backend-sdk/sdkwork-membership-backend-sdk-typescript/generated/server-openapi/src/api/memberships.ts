@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSubscriptionItem, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
 
 
 export interface MembershipsTeamSubscriptionsListParams {
@@ -132,6 +132,7 @@ export class MembershipsMembersApi {
 
 export interface MembershipsPackagesListParams {
   category?: MembershipCategory;
+  audience?: MembershipAudience;
   packageGroupId?: string;
   planId?: string;
   status?: string;
@@ -151,6 +152,7 @@ export class MembershipsPackagesApi {
   async list(params?: MembershipsPackagesListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminMembershipPackageItem[]; pageInfo: PageInfo; }> {
     const query = buildQueryString([
       { name: 'category', value: params?.category, style: 'form', explode: true, allowReserved: false },
+      { name: 'audience', value: params?.audience, style: 'form', explode: true, allowReserved: false },
       { name: 'package_group_id', value: params?.packageGroupId, style: 'form', explode: true, allowReserved: false },
       { name: 'plan_id', value: params?.planId, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
@@ -178,6 +180,7 @@ export class MembershipsPackagesApi {
 
 export interface MembershipsPackageGroupsListParams {
   category?: MembershipCategory;
+  audience?: MembershipAudience;
   status?: string;
   page?: number;
   pageSize?: number;
@@ -195,6 +198,7 @@ export class MembershipsPackageGroupsApi {
   async list(params?: MembershipsPackageGroupsListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminMembershipPackageGroupItem[]; pageInfo: PageInfo; }> {
     const query = buildQueryString([
       { name: 'category', value: params?.category, style: 'form', explode: true, allowReserved: false },
+      { name: 'audience', value: params?.audience, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
@@ -220,6 +224,8 @@ export class MembershipsPackageGroupsApi {
 
 export interface MembershipsPlansListParams {
   category?: MembershipCategory;
+  audience?: MembershipAudience;
+  purchaseModel?: 'subscription' | 'one_time';
   status?: string;
   page?: number;
   pageSize?: number;
@@ -237,6 +243,8 @@ export class MembershipsPlansApi {
   async list(params?: MembershipsPlansListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminMembershipPlanItem[]; pageInfo: PageInfo; }> {
     const query = buildQueryString([
       { name: 'category', value: params?.category, style: 'form', explode: true, allowReserved: false },
+      { name: 'audience', value: params?.audience, style: 'form', explode: true, allowReserved: false },
+      { name: 'purchase_model', value: params?.purchaseModel, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },

@@ -4,6 +4,8 @@ export interface AdminMembershipPackageMutation {
   code: string;
   packageGroupId: string;
   planId: string;
+  /** Purchase recurrence cycle. `once` is a one-time purchase (no renewal), `day`/`week` are prepaid passes, and `month`/`quarter`/`year` are recurring subscriptions. Omitting it on a mutation keeps the duration-derived default, which never implies `once`. */
+  billingCycle?: 'once' | 'day' | 'week' | 'month' | 'quarter' | 'year';
   name: string;
   priceAmount: string;
   currencyCode: string;

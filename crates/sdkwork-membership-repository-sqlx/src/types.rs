@@ -52,6 +52,65 @@ pub fn is_valid_membership_audience(value: &str) -> bool {
     MEMBERSHIP_AUDIENCES.contains(&value)
 }
 
+/// Purchase recurrence cycles that renew without a new buying decision.
+///
+/// `once` (and the prepaid `day`/`week` passes) model a one-time purchase; the
+/// calendar cycles model a subscription. Admin surfaces classify a catalog row
+/// by this split, so the two vocabularies must stay aligned with
+/// [`MEMBERSHIP_BILLING_CYCLES`].
+pub const MEMBERSHIP_SUBSCRIPTION_BILLING_CYCLES: [&str; 3] = ["month", "quarter", "year"];
+
+/// Returns true when `value` is a recurring subscription cycle.
+pub fn is_subscription_billing_cycle(value: &str) -> bool {
+    MEMBERSHIP_SUBSCRIPTION_BILLING_CYCLES.contains(&value)
+}
+
+/// Purchase-model filter vocabulary for admin plan lists.
+///
+/// `mixed` plans (sold both ways) intentionally match neither constant
+/// exclusively: the SQL filter is an existential check per model, so a mixed
+/// plan appears in both views.
+pub const MEMBERSHIP_PURCHASE_MODELS: [&str; 2] = ["subscription", "one_time"];
+
+/// Returns true when `value` is a declared purchase-model filter.
+pub fn is_valid_membership_purchase_model(value: &str) -> bool {
+    MEMBERSHIP_PURCHASE_MODELS.contains(&value)
+}
+
+/// Returns true when a plan audience change must be refused.
+///
+/// A plan may only change audience while nothing is selling it: every package
+/// inherits its audience from its billing-period group and must match the plan
+/// it sells, so flipping the plan while packages remain would leave a catalog
+/// that can no longer pass its own package validation.
+pub fn plan_audience_change_conflicts(
+    current_audience: &str,
+    requested_audience: &str,
+    sellable_package_count: i64,
+) -> bool {
+    current_audience != requested_audience && sellable_package_count > 0
+}
+
+/// Returns true when `value` is a declared billing / recurrence cycle.
+pub fn is_valid_membership_billing_cycle(value: &str) -> bool {
+    MEMBERSHIP_BILLING_CYCLES.contains(&value)
+}
+
+/// Default recurrence cycle for a package duration when the caller does not
+/// declare one explicitly.
+///
+/// Durations never imply `once`: a one-time purchase is a commercial decision,
+/// not a duration, so it must always be sent explicitly.
+pub fn default_billing_cycle_for_duration(duration_days: i64) -> &'static str {
+    match duration_days {
+        365.. => "year",
+        90..=364 => "quarter",
+        30..=89 => "month",
+        7..=29 => "week",
+        _ => "day",
+    }
+}
+
 /// Seat policy vocabulary: `strict` refuses assignments beyond
 /// `seats_purchased`, `flex_overflow` allows over-assignment (billable
 /// overflow) while still tracking `seats_used` above the licensed capacity.
@@ -86,6 +145,8 @@ pub const MEMBERSHIP_PURCHASE_ACTION_ADD_SEATS: &str = "add_seats";
 #[serde(rename_all = "camelCase")]
 pub struct AdminMembershipCatalogMeta {
     pub categories: Vec<String>,
+    /// Catalog audience vocabulary (`personal` | `team`).
+    pub audiences: Vec<String>,
     pub plan_statuses: Vec<String>,
     pub package_statuses: Vec<String>,
     pub package_group_statuses: Vec<String>,
@@ -98,6 +159,10 @@ pub struct AdminMembershipCatalogMeta {
 pub fn admin_membership_catalog_meta() -> AdminMembershipCatalogMeta {
     AdminMembershipCatalogMeta {
         categories: MEMBERSHIP_CATEGORIES
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect(),
+        audiences: MEMBERSHIP_AUDIENCES
             .iter()
             .map(|value| (*value).to_owned())
             .collect(),
@@ -479,11 +544,28 @@ pub struct AdminMembershipPlanItem {
     pub id: String,
     /// Catalog classification (`token` | `community`).
     pub category: String,
+    /// Catalog audience (`personal` | `team`).
+    ///
+    /// A plan sells to exactly one audience: `personal` levels are bought by a
+    /// single user, `team` levels are bought by an organization and licensed
+    /// per seat.
+    pub audience: String,
     pub code: String,
     pub name: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub rank: i64,
     pub benefits: Vec<AppMembershipBenefitItem>,
+    /// Number of non-disabled packages that sell this plan.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub package_count: i64,
+    /// Distinct purchase recurrence cycles (`once` | `day` | `week` | `month` |
+    /// `quarter` | `year`) of the packages that sell this plan, in canonical
+    /// order.
+    ///
+    /// Admin surfaces derive the purchase model from this coverage: a plan whose
+    /// coverage is limited to `once` is a one-time purchase plan, while any
+    /// recurring cycle (`month`/`quarter`/`year`) makes it a subscription plan.
+    pub billing_cycles: Vec<String>,
     pub status: String,
     pub description: Option<String>,
     pub created_at: String,
@@ -497,6 +579,12 @@ pub struct AdminMembershipPackageItem {
     /// Catalog classification (`token` | `community`), consistent with the
     /// package's group and plan.
     pub category: String,
+    /// Catalog audience (`personal` | `team`), inherited from the package group.
+    pub audience: String,
+    /// Purchase recurrence cycle (`once` | `day` | `week` | `month` |
+    /// `quarter` | `year`). `once` marks a one-time purchase; the calendar
+    /// cycles mark a subscription.
+    pub billing_cycle: String,
     /// Backend-assigned package external id (the `packageId` order creation
     /// resolves by external id).
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
@@ -521,6 +609,8 @@ pub struct AdminMembershipPackageGroupItem {
     pub id: String,
     /// Catalog classification (`token` | `community`).
     pub category: String,
+    /// Catalog audience (`personal` | `team`). Packages in this group inherit it.
+    pub audience: String,
     pub code: String,
     pub name: String,
     pub description: Option<String>,
@@ -593,6 +683,16 @@ pub struct AdminMembershipEntitlementItem {
 pub struct ListAdminMembershipPlansQuery {
     pub subject: AdminMembershipSubject,
     pub category: Option<String>,
+    /// Optional catalog audience filter (`personal` | `team`); `None` returns
+    /// every audience.
+    pub audience: Option<String>,
+    /// Optional purchase-model filter (`subscription` | `one_time`).
+    ///
+    /// The purchase model is derived from the plan's sellable package coverage,
+    /// not stored on the plan: `subscription` matches plans with at least one
+    /// renewing package cycle, `one_time` matches plans with at least one
+    /// non-renewing cycle. A plan sold both ways matches both filters.
+    pub purchase_model: Option<String>,
     pub status: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
@@ -603,6 +703,8 @@ pub struct ListAdminMembershipPlansQuery {
 pub struct ListAdminMembershipPackagesQuery {
     pub subject: AdminMembershipSubject,
     pub category: Option<String>,
+    /// Optional catalog audience filter (`personal` | `team`).
+    pub audience: Option<String>,
     pub package_group_id: Option<String>,
     pub plan_id: Option<String>,
     pub status: Option<String>,
@@ -615,6 +717,8 @@ pub struct ListAdminMembershipPackagesQuery {
 pub struct ListAdminMembershipPackageGroupsQuery {
     pub subject: AdminMembershipSubject,
     pub category: Option<String>,
+    /// Optional catalog audience filter (`personal` | `team`).
+    pub audience: Option<String>,
     pub status: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
@@ -784,6 +888,9 @@ pub struct ListAdminMembershipEntitlementsQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminMembershipPlanMutation {
     pub category: String,
+    /// Catalog audience (`personal` | `team`); decides who can buy the plan and
+    /// whether fulfillment creates a user or an organization subscription.
+    pub audience: String,
     pub code: String,
     pub name: String,
     pub rank: i64,
@@ -797,6 +904,10 @@ pub struct AdminMembershipPackageMutation {
     pub code: String,
     pub package_group_id: String,
     pub plan_id: String,
+    /// Purchase recurrence cycle. `once` marks a one-time purchase; the
+    /// calendar cycles mark a subscription. Callers that omit it get the
+    /// duration-derived default ([`default_billing_cycle_for_duration`]).
+    pub billing_cycle: String,
     pub name: String,
     pub price_amount: String,
     pub currency_code: String,
@@ -808,6 +919,9 @@ pub struct AdminMembershipPackageMutation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminMembershipPackageGroupMutation {
     pub category: String,
+    /// Catalog audience (`personal` | `team`). Packages created in this group
+    /// inherit the value.
+    pub audience: String,
     pub code: String,
     pub name: String,
     pub description: Option<String>,
@@ -1323,4 +1437,39 @@ pub trait AdminMembershipStore {
         &'a self,
         query: ListAdminTeamSubscriptionsQuery,
     ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSubscriptionItem>>;
+}
+
+#[cfg(test)]
+mod catalog_classification_tests {
+    use super::*;
+
+    #[test]
+    fn purchase_model_vocabulary_accepts_only_the_derived_models() {
+        assert!(is_valid_membership_purchase_model("subscription"));
+        assert!(is_valid_membership_purchase_model("one_time"));
+        assert!(!is_valid_membership_purchase_model("mixed"));
+        assert!(!is_valid_membership_purchase_model(""));
+    }
+
+    #[test]
+    fn duration_defaults_never_imply_a_one_time_purchase() {
+        for days in [1_i64, 7, 30, 90, 365, 3650] {
+            assert_ne!(default_billing_cycle_for_duration(days), "once");
+        }
+        assert_eq!(default_billing_cycle_for_duration(30), "month");
+        assert_eq!(default_billing_cycle_for_duration(90), "quarter");
+        assert_eq!(default_billing_cycle_for_duration(365), "year");
+    }
+
+    #[test]
+    fn audience_change_is_only_refused_while_packages_sell_the_plan() {
+        // Same audience: never a conflict, regardless of coverage.
+        assert!(!plan_audience_change_conflicts("personal", "personal", 3));
+        assert!(!plan_audience_change_conflicts("team", "team", 0));
+        // Audience flip with sellable packages: refused.
+        assert!(plan_audience_change_conflicts("personal", "team", 1));
+        assert!(plan_audience_change_conflicts("team", "personal", 12));
+        // Audience flip on an empty plan: allowed.
+        assert!(!plan_audience_change_conflicts("personal", "team", 0));
+    }
 }

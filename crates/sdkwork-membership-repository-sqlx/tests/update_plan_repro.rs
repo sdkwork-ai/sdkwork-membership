@@ -41,6 +41,7 @@ async fn update_plan_circle_membership_without_benefits_succeeds() {
             plan_id: "plan-circle-membership".to_owned(),
             input: AdminMembershipPlanMutation {
                 category: "token".to_owned(),
+                audience: "personal".to_owned(),
                 code: "plan-circle-membership".to_owned(),
                 name: "plan-circle-membership".to_owned(),
                 rank: 0,
@@ -71,6 +72,7 @@ async fn update_plan_with_legacy_discount_benefit_normalises_and_succeeds() {
             plan_id: "plan-circle-membership".to_owned(),
             input: AdminMembershipPlanMutation {
                 category: "token".to_owned(),
+                audience: "personal".to_owned(),
                 code: "plan-circle-membership".to_owned(),
                 name: "plan-circle-membership".to_owned(),
                 rank: 0,

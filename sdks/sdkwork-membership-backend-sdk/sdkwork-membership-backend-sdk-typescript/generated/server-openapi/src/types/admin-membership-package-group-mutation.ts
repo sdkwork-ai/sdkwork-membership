@@ -1,3 +1,4 @@
+import type { MembershipAudience } from './membership-audience';
 import type { MembershipCategory } from './membership-category';
 
 export interface AdminMembershipPackageGroupMutation {
@@ -9,4 +10,5 @@ export interface AdminMembershipPackageGroupMutation {
   sortWeight: string;
   status: 'active' | 'inactive' | 'disabled';
   category: MembershipCategory;
+  audience: MembershipAudience;
 }

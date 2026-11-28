@@ -35,3 +35,4 @@ export type { AdminMembershipCatalogMetaResponse } from './admin-membership-cata
 export type { TeamSubscriptionStatus } from './team-subscription-status';
 export type { AdminTeamSubscriptionItem } from './admin-team-subscription-item';
 export type { AdminTeamSubscriptionListResponse } from './admin-team-subscription-list-response';
+export type { MembershipAudience } from './membership-audience';

@@ -23,19 +23,21 @@ use sdkwork_membership_repository_sqlx::shared::{
     current_timestamp_string, normalize_optional_text,
 };
 use sdkwork_membership_repository_sqlx::{
-    admin_membership_catalog_meta, is_valid_membership_category,
-    AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
-    AdminMembershipPlanMutation, AdminMembershipStore, AdminMembershipSubject,
-    AppMembershipBenefitItem, AppMembershipEntityIdGenerator, CreateAdminMembershipPackageCommand,
-    CreateAdminMembershipPackageGroupCommand, CreateAdminMembershipPlanCommand,
-    DeleteAdminMembershipPackageCommand, DeleteAdminMembershipPackageGroupCommand,
-    DeleteAdminMembershipPlanCommand, ListAdminMembershipEntitlementsQuery,
-    ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
-    ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery,
-    ListAdminTeamSubscriptionsQuery, PostgresCommerceMembershipStore,
-    RetrieveAdminMembershipMemberQuery, TimestampMembershipEntityIdGenerator,
-    UpdateAdminMembershipMemberStatusCommand, UpdateAdminMembershipPackageCommand,
-    UpdateAdminMembershipPackageGroupCommand, UpdateAdminMembershipPlanCommand,
+    admin_membership_catalog_meta, default_billing_cycle_for_duration,
+    is_valid_membership_audience, is_valid_membership_billing_cycle, is_valid_membership_category,
+    is_valid_membership_purchase_model, AdminMembershipPackageGroupMutation,
+    AdminMembershipPackageMutation, AdminMembershipPlanMutation, AdminMembershipStore,
+    AdminMembershipSubject, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
+    CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
+    CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
+    DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
+    ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
+    ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
+    ListAdminMembershipPlansQuery, ListAdminTeamSubscriptionsQuery,
+    PostgresCommerceMembershipStore, RetrieveAdminMembershipMemberQuery,
+    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
+    UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
+    UpdateAdminMembershipPlanCommand,
 };
 use sdkwork_utils_rust::{MAX_LIST_PAGE, MAX_LIST_PAGE_SIZE};
 use sdkwork_web_core::WebRequestContext;
@@ -53,6 +55,10 @@ struct AdminMembershipState {
 #[derive(Debug, Deserialize)]
 struct AdminMembershipStatusQuery {
     category: Option<String>,
+    audience: Option<String>,
+    /// Purchase-model filter (`subscription` | `one_time`); plans sold both ways
+    /// match both values.
+    purchase_model: Option<String>,
     status: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
@@ -62,6 +68,7 @@ struct AdminMembershipStatusQuery {
 #[derive(Debug, Deserialize)]
 struct AdminMembershipPackagesQuery {
     category: Option<String>,
+    audience: Option<String>,
     package_group_id: Option<String>,
     plan_id: Option<String>,
     status: Option<String>,
@@ -105,6 +112,7 @@ struct AdminTeamSubscriptionsQuery {
 #[serde(rename_all = "camelCase")]
 struct AdminMembershipPlanMutationRequest {
     category: Option<String>,
+    audience: Option<String>,
     code: Option<String>,
     name: Option<String>,
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
@@ -137,6 +145,7 @@ struct AdminMembershipPackageMutationRequest {
     code: Option<String>,
     package_group_id: Option<String>,
     plan_id: Option<String>,
+    billing_cycle: Option<String>,
     name: Option<String>,
     price_amount: Option<String>,
     currency_code: Option<String>,
@@ -150,6 +159,7 @@ struct AdminMembershipPackageMutationRequest {
 #[serde(rename_all = "camelCase")]
 struct AdminMembershipPackageGroupMutationRequest {
     category: Option<String>,
+    audience: Option<String>,
     code: Option<String>,
     name: Option<String>,
     description: Option<String>,
@@ -262,6 +272,10 @@ async fn list_plans(
                 .list_admin_membership_plans(ListAdminMembershipPlansQuery {
                     subject,
                     category: normalize_optional_category_filter(params.category)?,
+                    audience: normalize_optional_audience_filter(params.audience)?,
+                    purchase_model: normalize_optional_purchase_model_filter(
+                        params.purchase_model,
+                    )?,
                     status: normalize_optional_status_filter(params.status)?,
                     page: params.page,
                     page_size: params.page_size,
@@ -397,6 +411,7 @@ async fn list_packages(
                 .list_admin_membership_packages(ListAdminMembershipPackagesQuery {
                     subject,
                     category: normalize_optional_category_filter(params.category)?,
+                    audience: normalize_optional_audience_filter(params.audience)?,
                     package_group_id: normalize_optional_text(params.package_group_id),
                     plan_id: normalize_optional_text(params.plan_id),
                     status: normalize_optional_status_filter(params.status)?,
@@ -535,6 +550,7 @@ async fn list_package_groups(
                 .list_admin_membership_package_groups(ListAdminMembershipPackageGroupsQuery {
                     subject,
                     category: normalize_optional_category_filter(params.category)?,
+                    audience: normalize_optional_audience_filter(params.audience)?,
                     status: normalize_optional_status_filter(params.status)?,
                     page: params.page,
                     page_size: params.page_size,
@@ -881,6 +897,10 @@ fn normalize_plan_mutation(
             request.category.as_deref(),
             "membership plan category",
         )?,
+        audience: normalize_membership_audience(
+            request.audience.as_deref(),
+            "membership plan audience",
+        )?,
         name: normalize_required_text(
             request.name.as_deref(),
             "membership plan name",
@@ -994,6 +1014,7 @@ fn normalize_package_mutation(
             "membership package planId",
             128,
         )?,
+        billing_cycle: normalize_billing_cycle(request.billing_cycle.as_deref(), duration_days)?,
         name: normalize_required_text(
             request.name.as_deref(),
             "membership package name",
@@ -1041,6 +1062,10 @@ fn normalize_package_group_mutation(
             request.category.as_deref(),
             "membership package group category",
         )?,
+        audience: normalize_membership_audience(
+            request.audience.as_deref(),
+            "membership package group audience",
+        )?,
         code: normalize_code(request.code.as_deref(), "membership package group code")?,
         name: normalize_required_text(
             request.name.as_deref(),
@@ -1052,11 +1077,7 @@ fn normalize_package_group_mutation(
             "membership package group description",
             512,
         )?,
-        billing_cycle: normalize_required_text(
-            request.billing_cycle.as_deref(),
-            "membership package group billingCycle",
-            64,
-        )?,
+        billing_cycle: normalize_billing_cycle(request.billing_cycle.as_deref(), duration_days)?,
         duration_days,
         sort_weight,
         status: normalize_status(request.status.as_deref())?,
@@ -1186,6 +1207,73 @@ fn normalize_optional_category_filter(value: Option<String>) -> Result<Option<St
         None => Ok(None),
         Some(raw) if raw.trim().is_empty() => Ok(None),
         Some(raw) => normalize_membership_category(Some(&raw), "membership category").map(Some),
+    }
+}
+
+/// Normalizes a catalog audience (`personal` | `team`), defaulting to
+/// `personal` so existing clients that never sent the field keep working.
+fn normalize_membership_audience(
+    value: Option<&str>,
+    field_name: &str,
+) -> Result<String, ApiProblem> {
+    let normalized = value.unwrap_or("personal").trim().to_ascii_lowercase();
+    if is_valid_membership_audience(&normalized) {
+        Ok(normalized)
+    } else {
+        Err(ApiProblem::bad_request(format!(
+            "{field_name} must be personal or team"
+        )))
+    }
+}
+
+fn normalize_optional_audience_filter(value: Option<String>) -> Result<Option<String>, ApiProblem> {
+    match value {
+        None => Ok(None),
+        Some(raw) if raw.trim().is_empty() => Ok(None),
+        Some(raw) => normalize_membership_audience(Some(&raw), "membership audience").map(Some),
+    }
+}
+
+/// Normalizes the derived purchase-model filter (`subscription` | `one_time`).
+fn normalize_optional_purchase_model_filter(
+    value: Option<String>,
+) -> Result<Option<String>, ApiProblem> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    if is_valid_membership_purchase_model(&normalized) {
+        Ok(Some(normalized))
+    } else {
+        Err(ApiProblem::bad_request(
+            "membership plan purchase model must be subscription or one_time",
+        ))
+    }
+}
+
+/// Normalizes a package purchase recurrence cycle.
+///
+/// `once` marks a one-time purchase; `day`/`week` are prepaid passes; the
+/// calendar cycles are subscriptions. Callers that omit the field keep the
+/// historical duration-derived default, which never implies `once` — a one-time
+/// product must be declared explicitly.
+fn normalize_billing_cycle(value: Option<&str>, duration_days: i64) -> Result<String, ApiProblem> {
+    let Some(raw) = value else {
+        return Ok(default_billing_cycle_for_duration(duration_days).to_owned());
+    };
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Ok(default_billing_cycle_for_duration(duration_days).to_owned());
+    }
+    if is_valid_membership_billing_cycle(&normalized) {
+        Ok(normalized)
+    } else {
+        Err(ApiProblem::bad_request(
+            "membership package billingCycle must be once, day, week, month, quarter, or year",
+        ))
     }
 }
 
