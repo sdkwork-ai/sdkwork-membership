@@ -1,4 +1,6 @@
 pub mod catalog;
+mod coupon_subscription_revoke;
+mod coupon_subscription_revoke_types;
 mod entity_id;
 pub mod pagination;
 mod postgres;
@@ -8,6 +10,10 @@ mod read_model;
 pub mod shared;
 mod types;
 
+pub use coupon_subscription_revoke_types::{
+    CouponSubscriptionRevokeFuture, MembershipCouponSubscriptionRevokePort,
+    RevokeCouponSubscriptionCommand, RevokeCouponSubscriptionOutcome,
+};
 pub use entity_id::TimestampMembershipEntityIdGenerator;
 pub use postgres::PostgresCommerceMembershipStore;
 pub use purchase_refund_types::{
