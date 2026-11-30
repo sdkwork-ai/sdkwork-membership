@@ -13,6 +13,10 @@ use crate::pagination::{
     bounded_sql_page, cursor_page, offset_page, organization_id_text, tenant_id_text,
     MembershipListQuery,
 };
+use crate::purchase_refund::{
+    load_fulfillment_grant_ids, load_previous_subscription, load_seat_expansion_subscription_id,
+    record_fulfillment_snapshot,
+};
 
 use crate::read_model::is_missing_postgres_read_model;
 use crate::shared::{
@@ -315,7 +319,7 @@ LIMIT $6
 
 #[derive(Clone)]
 pub struct PostgresCommerceMembershipStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
     /// IAM-owned organization directory, consumed in-process on the same pool.
     organization_directory: Arc<dyn IamOrganizationDirectory>,
 }
@@ -4127,6 +4131,17 @@ async fn fulfill_paid_purchase_by_order(
         .await
         .map_err(|error| store_error("failed to lock paid membership fulfillment", error))?;
 
+    let previous_subscription_json = if matches!(command.action.as_str(), "renew" | "upgrade") {
+        load_previous_subscription(
+            &mut tx,
+            command.subject.tenant_id,
+            command.subject.organization_id,
+            &purchase.membership_uuid,
+        )
+        .await?
+    } else {
+        None
+    };
     if let Some(outcome) = load_fulfillment_outcome_by_idempotency(&mut tx, &fulfillment).await? {
         tx.rollback().await.map_err(|error| {
             store_error(
@@ -4160,7 +4175,33 @@ async fn fulfill_paid_purchase_by_order(
     .map_err(|error| store_error("failed to inspect paid membership reservation", error))?;
     if !period_exists {
         reserve_membership_purchase(&mut tx, &purchase).await?;
+    } else {
+        let snapshot_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM membership_purchase_fulfillment WHERE tenant_id = CAST($1 AS TEXT) AND order_id = $2)",
+        )
+        .bind(command.subject.tenant_id)
+        .bind(command.order_id.trim())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to inspect membership fulfillment snapshot", error))?;
+        if !snapshot_exists {
+            return Err(CommerceServiceError::invalid_state(
+                "legacy paid membership order has no refund-safe fulfillment snapshot",
+            ));
+        }
     }
+    let target_period_id = membership_period_id(&purchase.membership_uuid, &purchase.order_no);
+    let grant_ids =
+        load_fulfillment_grant_ids(&mut tx, command.subject.tenant_id, &target_period_id).await?;
+    record_fulfillment_snapshot(
+        &mut tx,
+        &command,
+        Some(&purchase.membership_uuid),
+        Some(&target_period_id),
+        grant_ids,
+        previous_subscription_json,
+    )
+    .await?;
     let outcome = activate_membership_purchase(&mut tx, &fulfillment).await?;
     tx.commit().await.map_err(|error| {
         store_error(
@@ -4267,22 +4308,6 @@ async fn add_purchased_seats_by_order(
         .await
         .map_err(|error| store_error("failed to lock membership seat expansion", error))?;
 
-    if seat_expansion_already_applied(&mut tx, command.subject.tenant_id, &expansion.audit_reason)
-        .await?
-    {
-        tx.rollback().await.map_err(|error| {
-            store_error(
-                "failed to rollback replayed membership seat expansion transaction",
-                error,
-            )
-        })?;
-        return Ok(FulfillMembershipPurchaseOutcome {
-            accepted: true,
-            replayed: true,
-            fulfillment_status: "active".to_owned(),
-        });
-    }
-
     let package = load_package_for_purchase(
         &mut tx,
         command.subject.tenant_id,
@@ -4305,6 +4330,39 @@ async fn add_purchased_seats_by_order(
         &package.storage_id,
     )
     .await?;
+    let snapshot_subscription_id = load_seat_expansion_subscription_id(
+        &mut tx,
+        command.subject.tenant_id,
+        &expansion.organization_subject_id,
+        &plan_storage_id,
+        &package.storage_id,
+    )
+    .await?;
+    record_fulfillment_snapshot(
+        &mut tx,
+        &command,
+        Some(&snapshot_subscription_id),
+        None,
+        Vec::new(),
+        None,
+    )
+    .await?;
+
+    if seat_expansion_already_applied(&mut tx, command.subject.tenant_id, &expansion.audit_reason)
+        .await?
+    {
+        tx.rollback().await.map_err(|error| {
+            store_error(
+                "failed to rollback replayed membership seat expansion transaction",
+                error,
+            )
+        })?;
+        return Ok(FulfillMembershipPurchaseOutcome {
+            accepted: true,
+            replayed: true,
+            fulfillment_status: "active".to_owned(),
+        });
+    }
 
     let updated = sqlx::query(
         r#"
@@ -5312,11 +5370,11 @@ async fn insert_entitlement_grant_record(
         r#"
         INSERT INTO membership_entitlement_grant
             (id, tenant_id, organization_id, grant_no, benefit_id, subject_type, subject_id,
-             source_type, source_id, grant_policy, granted_quantity, status, starts_at,
+             source_type, source_id, period_id, grant_policy, granted_quantity, status, starts_at,
              expires_at, request_no, idempotency_key, created_at, updated_at)
         VALUES
             ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), $4, $5, 'user', CAST($6 AS TEXT),
-             'membership_subscription', $7, 'membership_plan', $8, 'pending', $9::timestamptz, $10::timestamptz,
+             'membership_subscription', $7, $15, 'membership_plan', $8, 'pending', $9::timestamptz, $10::timestamptz,
              $11, $12, $13::timestamptz, $14::timestamptz)
         "#,
     )
@@ -5334,6 +5392,7 @@ async fn insert_entitlement_grant_record(
     .bind(format!("{}-grant-{}", command.idempotency_key, slot))
     .bind(&command.requested_at)
     .bind(&command.requested_at)
+    .bind(&period_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert entitlement grant", error))?;
@@ -7072,6 +7131,26 @@ fn resolve_consumption_limits(
 
 /// 订阅期权益额度充值：向当前有效订阅的权益账户（ai_quota）追加额度。
 /// 幂等：同一 idempotency_key 重放返回既有结果；追加额度有效期不超出订阅到期日。
+fn paid_recharge_fulfillment_command(
+    command: &RechargeSubscriptionQuotaCommand,
+) -> FulfillPaidMembershipPurchaseCommand {
+    FulfillPaidMembershipPurchaseCommand {
+        subject: command.subject,
+        package_id: 0,
+        order_id: command.order_id.clone(),
+        membership_id: String::new(),
+        order_no: command.request_no.clone(),
+        request_no: command.request_no.clone(),
+        idempotency_key: command.idempotency_key.clone(),
+        paid_at: command.requested_at.clone(),
+        action: "recharge".to_owned(),
+        seats: 1,
+        organization_subject_id: None,
+        paid_amount: command.paid_amount,
+        currency_code: command.currency_code.clone(),
+    }
+}
+
 async fn recharge_subscription_quota(
     pool: &PgPool,
     command: RechargeSubscriptionQuotaCommand,
@@ -7100,6 +7179,15 @@ async fn recharge_subscription_quota(
             error,
         )
     })?;
+    let lock_key = stable_membership_i64_id(&format!(
+        "membership-paid-fulfillment:{}:{}:{}",
+        command.subject.tenant_id, command.subject.organization_id, command.subject.user_id
+    ));
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to lock subscription quota recharge", error))?;
 
     // 幂等重放：同一充值订单已入账
     if let Some(row) = sqlx::query(
@@ -7142,6 +7230,15 @@ async fn recharge_subscription_quota(
             balance_after: parse_points_amount(&string_cell(&row, "balance")).max(0),
             expires_at: string_cell(&row, "account_expires_at"),
         };
+        record_fulfillment_snapshot(
+            &mut tx,
+            &paid_recharge_fulfillment_command(&command),
+            Some(&outcome.subscription_id),
+            None,
+            vec![grant_id.clone()],
+            None,
+        )
+        .await?;
         tx.commit().await.map_err(|error| {
             store_error("failed to commit quota recharge replay transaction", error)
         })?;
@@ -7300,6 +7397,16 @@ async fn recharge_subscription_quota(
     .execute(&mut *tx)
     .await
     .map_err(|error| store_error("failed to insert quota recharge ledger entry", error))?;
+
+    record_fulfillment_snapshot(
+        &mut tx,
+        &paid_recharge_fulfillment_command(&command),
+        Some(&subscription_id),
+        None,
+        vec![grant_id],
+        None,
+    )
+    .await?;
 
     tx.commit().await.map_err(|error| {
         store_error(
@@ -7989,7 +8096,7 @@ fn sql_error(error: sqlx::Error) -> CommerceServiceError {
     classify_sql_error("database operation failed", &error)
 }
 
-fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
+pub(crate) fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
     eprintln!("membership storage error ({context}): {error}");
     classify_sql_error(context, &error)
 }
@@ -8488,6 +8595,8 @@ mod tests {
             paid_at: "2026-07-26T00:30:00Z".to_owned(),
             action: MEMBERSHIP_PURCHASE_ACTION_ADD_SEATS.to_owned(),
             seats,
+            paid_amount: 6500,
+            currency_code: "CNY".to_owned(),
             organization_subject_id: organization_subject_id.map(str::to_owned),
         }
     }

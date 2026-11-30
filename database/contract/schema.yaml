@@ -2,7 +2,7 @@ schema_version: 1
 kind: sdkwork.database.schema
 database_role: authoritative-server
 module_id: membership
-contract_version: 1.2.0
+contract_version: 1.3.0
 owner_team: sdkwork-membership
 compliance_level: L2
 engines:
@@ -58,5 +58,11 @@ tables:
     lifecycle_status: active
     owner: sdkwork-membership
   - name: membership_seat_assignment
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_purchase_fulfillment
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_purchase_refund_receipt
     lifecycle_status: active
     owner: sdkwork-membership

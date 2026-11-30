@@ -103,6 +103,18 @@
       "owner": "sdkwork-membership",
       "compliance_level": "L2",
       "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_purchase_fulfillment",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_purchase_refund_receipt",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L3",
+      "lifecycle_status": "active"
     }
   ]
 }

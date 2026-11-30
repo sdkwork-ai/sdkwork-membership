@@ -2,12 +2,18 @@ pub mod catalog;
 mod entity_id;
 pub mod pagination;
 mod postgres;
+mod purchase_refund;
+mod purchase_refund_types;
 mod read_model;
 pub mod shared;
 mod types;
 
 pub use entity_id::TimestampMembershipEntityIdGenerator;
 pub use postgres::PostgresCommerceMembershipStore;
+pub use purchase_refund_types::{
+    CompensateMembershipPurchaseCommand, CompensateMembershipPurchaseOutcome,
+    MembershipPurchaseRefundFuture, MembershipPurchaseRefundPort,
+};
 /// IAM-owned in-process organization directory port, re-exported so test
 /// doubles can replace the sqlx implementation through
 /// [`PostgresCommerceMembershipStore::with_organization_directory`].

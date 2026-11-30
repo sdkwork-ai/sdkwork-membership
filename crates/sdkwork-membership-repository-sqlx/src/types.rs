@@ -511,6 +511,10 @@ pub struct FulfillPaidMembershipPurchaseCommand {
     /// Raw IAM organization id from the paid order. Used as the subscription
     /// `subject_id` when the purchased plan audience is `team`.
     pub organization_subject_id: Option<String>,
+    /// 订单优惠后的实付金额，单位为该币种的最小货币单位。
+    pub paid_amount: i64,
+    /// 实付金额的 ISO 4217 币种代码。
+    pub currency_code: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -825,6 +829,8 @@ pub struct RechargeSubscriptionQuotaCommand {
     pub subject: AppMembershipSubject,
     pub order_id: String,
     pub quantity: i64,
+    pub paid_amount: i64,
+    pub currency_code: String,
     pub request_no: String,
     pub idempotency_key: String,
     pub requested_at: String,
