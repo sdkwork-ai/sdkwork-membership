@@ -66,3 +66,6 @@ tables:
   - name: membership_purchase_refund_receipt
     lifecycle_status: active
     owner: sdkwork-membership
+  - name: membership_coupon_subscription_revocation
+    lifecycle_status: active
+    owner: sdkwork-membership

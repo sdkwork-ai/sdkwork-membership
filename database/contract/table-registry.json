@@ -115,6 +115,12 @@
       "owner": "sdkwork-membership",
       "compliance_level": "L3",
       "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_coupon_subscription_revocation",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
     }
   ]
 }
