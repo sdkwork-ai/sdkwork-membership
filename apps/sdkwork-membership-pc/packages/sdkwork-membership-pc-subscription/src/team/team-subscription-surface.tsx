@@ -81,10 +81,18 @@ interface PendingTeamCheckout {
 }
 
 function useTeamPlanController() {
-  const { port } = useSdkworkTeamSurfaceRuntime();
+  const { port, signedIn } = useSdkworkTeamSurfaceRuntime();
   const [state, setState] = useState<TeamPlanState>(INITIAL_TEAM_PLAN_STATE);
 
   const run = useCallback(async (silent: boolean): Promise<void> => {
+    // A guest owns no organization and no team subscription. Asking for them
+    // would answer 401 from two account-scoped endpoints and bury the public
+    // catalog under an error notice, so the controller settles on an empty
+    // bootstrapped state and lets the plan cards stay on screen.
+    if (signedIn === false) {
+      setState({ ...INITIAL_TEAM_PLAN_STATE, isBootstrapped: true });
+      return;
+    }
     setState((current) => (
       silent ? current : { ...current, isLoading: true, lastError: null }
     ));
@@ -126,7 +134,7 @@ function useTeamPlanController() {
           }
       ));
     }
-  }, [port]);
+  }, [port, signedIn]);
 
   const bootstrap = useCallback(() => run(false), [run]);
 
@@ -203,6 +211,7 @@ export function SdkworkTeamSubscriptionSurface() {
     onNotify,
     checkoutModal: CheckoutModal,
     locale,
+    signedIn,
   } = useSdkworkTeamSurfaceRuntime();
   const copy = useSdkworkTeamTranslate();
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
@@ -350,8 +359,17 @@ export function SdkworkTeamSubscriptionSurface() {
    * Starts the order-owned checkout for a seat purchase and hands the created
    * payment to the host dialog. The card keeps its own pending/error state by
    * awaiting this promise.
+   *
+   * A guest never reaches the order service: the payment needs an owner, so the
+   * request hands off to the host sign-in surface instead, matching the
+   * personal catalog. The card reports success so it does not paint a checkout
+   * error over the handoff.
    */
   const startCheckout = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
+    if (signedIn === false) {
+      onLoginRequired();
+      return;
+    }
     const payment = await port.startCheckout({
       action: request.mode === "expand" ? "add_seats" : "purchase",
       packageId: request.packageId,
@@ -371,7 +389,7 @@ export function SdkworkTeamSubscriptionSurface() {
         ...(request.originalPriceLabel ? { originalPrice: request.originalPriceLabel } : {}),
       },
     });
-  }, [port]);
+  }, [onLoginRequired, port, signedIn]);
 
   const closeCheckout = useCallback(() => { setCheckout(null) }, []);
 
@@ -409,6 +427,7 @@ export function SdkworkTeamSubscriptionSurface() {
 
   const snapshot = state.snapshot;
   const composition = snapshot?.composition;
+
   const lastError = state.lastError;
   const errorCopy = lastError ? resolveTeamPlanErrorCopy(lastError.reason) : null;
   // A team subscription bought before an organization was chosen: the surface
@@ -441,7 +460,24 @@ export function SdkworkTeamSubscriptionSurface() {
         <LoadingBlock label={copy("token_plan.team.loading", "正在加载团队订阅…")} />
       ) : null}
 
-      {!overview && lastError && errorCopy ? (
+      {/*
+        A guest owns no organization and no team subscription, so there is
+        nothing account-scoped to summarize. The public catalog is the whole
+        page here: plan cards with per-seat prices, the seat stepper, and the
+        total, and every purchase hands off to sign-in. This branch precedes the
+        error branch because a guest bootstraps with no error at all.
+      */}
+      {signedIn === false && !overview ? (
+        <div className="space-y-5" data-team-plan-guest>
+          <SdkworkTeamPlanCards
+            initialSeats={0}
+            mode="subscribe"
+            onBuy={startCheckout}
+          />
+        </div>
+      ) : null}
+
+      {signedIn !== false && !overview && lastError && errorCopy ? (
         <div className="mt-2" data-team-plan-error={lastError.reason}>
           {lastError.reason === "unauthenticated" ? (
             <StatusNotice

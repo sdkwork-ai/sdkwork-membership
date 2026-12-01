@@ -26,4 +26,14 @@ export interface SdkworkSubscriptionCatalogTeamProps {
   translate?: SdkworkSubscriptionCatalogTranslate;
   /** BCP 47 tag used for billing-period dates; the runtime default if absent. */
   locale?: string;
+  /**
+   * Whether the viewer is signed in.
+   *
+   * A guest sees the team catalog — plan cards, per-seat prices, seat steppers,
+   * and totals, all from the public package reads — and every purchase hands
+   * off to the host sign-in surface instead of reaching the order service. The
+   * organization-scoped overview and the IAM membership list are never
+   * requested for a guest. Omitted means signed in.
+   */
+  signedIn?: boolean;
 }

@@ -26,6 +26,17 @@ export interface SdkworkTeamSurfaceRuntime {
   translate: SdkworkSubscriptionCatalogTranslate;
   /** Sends a signed-out visitor to the host sign-in surface. */
   onLoginRequired: () => void;
+  /**
+   * Whether the viewer is signed in.
+   *
+   * A guest may browse the team catalog — plan cards, per-seat prices, seat
+   * steppers, and totals come from the public catalog reads — but the
+   * organization-scoped overview and the IAM membership list are
+   * account-owned: they are never requested for a guest, and every purchase or
+   * seat action hands off to `onLoginRequired` instead. Omitted means signed
+   * in, so an existing host keeps today's behavior.
+   */
+  signedIn?: boolean;
   /** Toast sink; the page falls back to `console.error` when the host omits it. */
   onNotify: SdkworkTeamNotify;
   /** Host checkout dialog the team seat payment reuses. */
@@ -56,6 +67,7 @@ export function SdkworkTeamSurfaceProvider({
     value.onLoginRequired,
     value.onNotify,
     value.port,
+    value.signedIn,
     value.translate,
   ]);
   return (
@@ -78,6 +90,19 @@ export function useSdkworkTeamSurfaceRuntime(): SdkworkTeamSurfaceRuntime {
     );
   }
   return runtime;
+}
+
+/**
+ * Whether the viewer is signed in.
+ *
+ * The surface reads this to decide whether it may request the caller's own
+ * organization and team subscription; see
+ * {@link SdkworkTeamSurfaceRuntime.signedIn}.
+ *
+ * @returns `true` unless the host published `signedIn: false`.
+ */
+export function useSdkworkTeamSignedIn(): boolean {
+  return useSdkworkTeamSurfaceRuntime().signedIn !== false;
 }
 
 /**

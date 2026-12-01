@@ -27,6 +27,7 @@ import {
 } from "./team-subscription-port";
 import {
   formatSdkworkTeamCopy,
+  useSdkworkTeamSignedIn,
   useSdkworkTeamSurfaceRuntime,
   useSdkworkTeamTranslate,
 } from "./team-surface-context";
@@ -127,6 +128,10 @@ export function SdkworkTeamPlanCards({
   onCancel,
 }: SdkworkTeamPlanCardsProps) {
   const { port } = useSdkworkTeamSurfaceRuntime();
+  // A guest can price a plan and pick its seat count; the purchase itself needs
+  // an owner, so the card asks for sign-in instead of claiming the checkout will
+  // start.
+  const isSignedIn = useSdkworkTeamSignedIn();
   const copy = useSdkworkTeamTranslate();
   const [packages, setPackages] = useState<readonly SdkworkTeamPackage[]>([]);
   const [packageGroups, setPackageGroups] = useState<readonly SdkworkTeamPackageGroup[]>([]);
@@ -538,15 +543,17 @@ export function SdkworkTeamPlanCards({
                   type="button"
                 >
                   <Check aria-hidden="true" className="h-4 w-4" />
-                  {isExpanding
-                    ? formatSdkworkTeamCopy(
-                      copy("token_plan.team.add_seats", "增加 {{seats}} 个坐席"),
-                      { seats: String(seats) },
-                    )
-                    : formatSdkworkTeamCopy(
-                      copy("token_plan.team.buy_seats", "订阅 {{seats}} 个坐席"),
-                      { seats: String(seats) },
-                    )}
+                  {!isSignedIn
+                    ? copy("token_plan.team.sign_in_to_subscribe", "登录后订阅")
+                    : isExpanding
+                      ? formatSdkworkTeamCopy(
+                        copy("token_plan.team.add_seats", "增加 {{seats}} 个坐席"),
+                        { seats: String(seats) },
+                      )
+                      : formatSdkworkTeamCopy(
+                        copy("token_plan.team.buy_seats", "订阅 {{seats}} 个坐席"),
+                        { seats: String(seats) },
+                      )}
                 </Button>
               </article>
             );

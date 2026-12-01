@@ -230,6 +230,32 @@ describe("shared subscription catalog team capability", () => {
     expect(port.listPackages).toHaveBeenCalled();
   });
 
+  it("shows a guest the team catalog and hands the purchase to sign-in", async () => {
+    const { port, startCheckout } = createFakePort({ overview: personalOverview });
+    const onLoginRequired = vi.fn();
+    const view = renderPage({ port, signedIn: false }, onLoginRequired);
+
+    fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));    // The public catalog is the whole page: plan cards with the per-seat price
+    // and the computed total, and no organization error notice.
+    await waitFor(() => {
+      expect(view.container.querySelector("[data-team-plan-guest]")).not.toBeNull();
+    });
+    expect(view.container.querySelector("[data-team-plan-card]")).not.toBeNull();
+    expect(view.container.querySelector("[data-team-plan-error]")).toBeNull();
+    expect(screen.getAllByText("¥99.50").length).toBeGreaterThan(0);
+
+    // Nothing account-scoped is read for a guest.
+    expect(port.listOwnMemberships).not.toHaveBeenCalled();
+    expect(port.getOverview).not.toHaveBeenCalled();
+
+    // The purchase itself needs an owner: it hands off to sign-in, and no
+    // checkout is started.
+    fireEvent.click(screen.getByRole("button", { name: /登录后订阅/u }));
+    expect(onLoginRequired).toHaveBeenCalledTimes(1);
+    expect(startCheckout).not.toHaveBeenCalled();
+    expect(openedCheckoutPlanId(view)).toBeNull();
+  });
+
   it("renders the active team summary, seat directory, and policy for an owner", async () => {
     const { port } = createFakePort({
       overview: {

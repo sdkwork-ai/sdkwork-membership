@@ -142,6 +142,7 @@ export function SdkworkSubscriptionCatalogPage({
         onLoginRequired: handleLoginRequired,
         onNotify: handleNotify,
         port: team.port,
+        ...(team.signedIn === undefined ? {} : { signedIn: team.signedIn }),
         translate: translateTeamCopy,
       }
       : null),
