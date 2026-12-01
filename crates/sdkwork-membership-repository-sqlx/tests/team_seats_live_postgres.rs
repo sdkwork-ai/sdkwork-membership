@@ -322,3 +322,96 @@ async fn app_seat_allocation_fills_free_seats_from_the_principal_scope() {
         .expect("team seat assignments");
     assert_eq!(2, page.items.len());
 }
+
+/// Documents what an expired team subscription does to its seat pool.
+///
+/// The lifecycle sweep expires the subscription, its periods, and its
+/// entitlement grants, but it deliberately does not rewrite the seat ledger:
+/// the assignment rows stay as the historical record of who was licensed while
+/// the subscription was alive. What changes is visibility - every team read is
+/// filtered to `pending_activation | active | grace_period`, so an expired
+/// subscription stops resolving at all and its seats disappear from the surface
+/// instead of being reported as `seats_used` on a dead plan.
+///
+/// This test pins both halves so a future change to either the sweep or the
+/// read filter is a conscious decision rather than a silent billing surprise.
+#[tokio::test]
+#[ignore = "requires a local PostgreSQL database with the membership schema migrated"]
+async fn expired_team_subscription_hides_its_seats_without_rewriting_them() {
+    let (pool, store) = isolated_store(&["2", "3"], true).await;
+    seed_team_subscription(&pool, "sub-app-expired", 2).await;
+
+    // License both seats while the subscription is alive.
+    let granted = store
+        .allocate_team_seats(AllocateTeamSeatsCommand {
+            scope: scope(),
+            requested_at: "2026-02-06T00:00:00Z".to_owned(),
+        })
+        .await
+        .expect("allocate while active");
+    assert_eq!(2, granted.len());
+
+    // Force the subscription past its expiry, then run the lifecycle sweep.
+    sqlx::query(
+        "UPDATE membership_subscription
+            SET expires_at = '2026-01-02T00:00:00Z'
+          WHERE tenant_id = $1 AND id = 'sub-app-expired'",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .expect("expire the fixture subscription");
+
+    store
+        .expire_due_memberships()
+        .await
+        .expect("lifecycle sweep");
+
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM membership_subscription
+          WHERE tenant_id = $1 AND id = 'sub-app-expired'",
+    )
+    .bind(TENANT)
+    .fetch_optional(&pool)
+    .await
+    .expect("read subscription status");
+    assert_eq!(Some("expired".to_owned()), status);
+
+    // The ledger is untouched: the historical assignments still exist.
+    let active_assignments: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM membership_seat_assignment
+          WHERE tenant_id = $1 AND subscription_id = 'sub-app-expired' AND state = 'active'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("count seat assignments");
+    assert_eq!(
+        2, active_assignments,
+        "the sweep must not rewrite the seat ledger",
+    );
+
+    // ... but every read path stops resolving the dead subscription, so the
+    // surface never claims 2 of 2 seats under an expired plan.
+    let overview = store
+        .load_team_subscription(TeamSubscriptionQuery { scope: scope() })
+        .await
+        .expect("overview after expiry");
+    assert!(
+        !overview.has_subscription,
+        "an expired team subscription must stop resolving",
+    );
+
+    let seats = store
+        .load_team_seats(TeamSeatsQuery {
+            scope: scope(),
+            page: Some(1),
+            page_size: Some(20),
+        })
+        .await
+        .expect("seats after expiry");
+    assert!(
+        seats.items.is_empty(),
+        "an expired subscription must not page seat assignments",
+    );
+}
