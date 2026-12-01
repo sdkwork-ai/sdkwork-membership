@@ -31,6 +31,7 @@ pub use sdkwork_iam_directory_repository_sqlx::{
     IamOrganizationMemberRecord, IamOrganizationRecord, SqlxIamOrganizationDirectory,
 };
 pub use types::{
+    AdminAllocateTeamSeatsCommand, AllocateTeamSeatsCommand,
     admin_membership_catalog_meta, default_billing_cycle_for_duration,
     is_subscription_billing_cycle, is_valid_membership_audience, is_valid_membership_billing_cycle,
     is_valid_membership_category, is_valid_membership_purchase_model,
@@ -39,7 +40,9 @@ pub use types::{
     AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation,
     AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem,
     AdminMembershipPlanMutation, AdminMembershipStore, AdminMembershipSubject,
-    AdminTeamSubscriptionItem, AppMembershipBenefitItem, AppMembershipCommandFuture,
+    AdminAssignTeamSeatCommand, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminTeamSeatItem, AdminTeamSubscriptionItem, AdminUpdateTeamSeatPolicyCommand,
+    AppMembershipBenefitItem, AppMembershipCommandFuture,
     AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse,
     AppMembershipEntityIdGenerator, AppMembershipFulfillmentFuture, AppMembershipInfoResponse,
     AppMembershipListQuery, AppMembershipPackageGroupItem, AppMembershipPackageItem,
@@ -57,7 +60,7 @@ pub use types::{
     GrantCouponSubscriptionCommand, ListAdminMembershipEntitlementsQuery,
     ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
     ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery,
-    ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome,
+    ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome,
     RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
     RetrieveAdminMembershipMemberQuery, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
     SubscriptionQuotaConsumptionFuture, SubscriptionQuotaConsumptionOutcome,

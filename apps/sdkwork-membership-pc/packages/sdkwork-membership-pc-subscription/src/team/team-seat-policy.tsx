@@ -66,6 +66,7 @@ export function SdkworkTeamSeatPolicyPanel({
   const [seatPolicy, setSeatPolicy] = useState<SdkworkTeamSeatPolicy>(overview.seatPolicy);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<SdkworkTeamSubscriptionError | null>(null);
+  const [isAllocating, setIsAllocating] = useState(false);
 
   const isDirty = autoAssignSeat !== overview.autoAssignSeat || seatPolicy !== overview.seatPolicy;
   const errorCopy = saveError ? resolveTeamPlanErrorCopy(saveError.reason) : null;
@@ -90,6 +91,43 @@ export function SdkworkTeamSeatPolicyPanel({
       })
       .finally(() => {
         setIsSaving(false);
+      });
+  }
+
+  function handleAllocate(): void {
+    if (isAllocating) {
+      return;
+    }
+    setSaveError(null);
+    setIsAllocating(true);
+
+    void port.allocateSeats()
+      .then((granted) => {
+        onNotify(
+          granted.length > 0
+            ? formatSdkworkTeamCopy(
+                copy(
+                  "token_plan.team.allocate_success",
+                  "已为 {{count}} 位成员分配空闲坐席。",
+                ),
+                { count: String(granted.length) },
+              )
+            : copy(
+                "token_plan.team.allocate_none",
+                "当前没有可分配的空闲坐席。",
+              ),
+          "success",
+        );
+        // The seat counts moved: re-read the overview instead of guessing.
+        return port.getOverview().then((nextOverview) => {
+          onUpdated(nextOverview);
+        });
+      })
+      .catch((error: unknown) => {
+        setSaveError(normalizeSdkworkTeamError(error));
+      })
+      .finally(() => {
+        setIsAllocating(false);
       });
   }
 
@@ -216,6 +254,36 @@ export function SdkworkTeamSeatPolicyPanel({
             : copy("token_plan.team.policy_save", "保存策略")}
         </Button>
       </div>
+
+      {/*
+        The auto-assign switch only records an intent. Without this action an
+        organization that bought seats and left the switch on would still show
+        them as "available" forever, because nothing ever consumed them. This
+        button fills exactly the free seats from the active roster.
+      */}
+      {overview.seatsAvailable > 0 ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10">
+          <p className="min-w-0 text-xs leading-5 text-slate-600 dark:text-slate-300">
+            {formatSdkworkTeamCopy(
+              copy(
+                "token_plan.team.allocate_hint",
+                "还有 {{seats}} 个空闲坐席未分配。立即填充会把它们分配给组织内的有效成员。",
+              ),
+              { seats: String(overview.seatsAvailable) },
+            )}
+          </p>
+          <Button
+            disabled={isSaving || isAllocating}
+            loading={isAllocating}
+            onClick={handleAllocate}
+            type="button"
+          >
+            {isAllocating
+              ? copy("token_plan.team.allocate_running", "分配中…")
+              : copy("token_plan.team.allocate_action", "填充空闲坐席")}
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

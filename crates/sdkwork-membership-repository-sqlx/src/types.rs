@@ -760,6 +760,97 @@ pub struct ListAdminTeamSubscriptionsQuery {
     pub cursor: Option<String>,
 }
 
+/// One active seat assignment in the admin/ops organization seat view.
+///
+/// Membership owns the assignment row (`seat_no`, lifecycle, audit snapshot).
+/// The member display name is the snapshot captured at assignment time; live
+/// IAM profile data stays IAM-owned and is composed by the caller.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatItem {
+    /// IAM user id the seat is assigned to.
+    pub user_id: String,
+    /// IAM organization membership row id snapshotted at assignment time.
+    pub membership_id: Option<String>,
+    /// Seat number within the subscription (`1..=seats_purchased`).
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seat_no: i64,
+    pub assigned_at: String,
+    /// Display name snapshotted at assignment time.
+    pub member_display_name: Option<String>,
+    /// IAM user id of the operator that assigned the seat.
+    pub assigned_by_user_id: Option<String>,
+}
+
+/// Query for the admin/ops organization seat assignment view.
+///
+/// `subject` carries the tenant scope resolved from the backend principal;
+/// `organization_id` is the IAM organization whose subscription is inspected.
+/// Unlike the app surface this is a tenant-wide ops view, so the caller does
+/// not need an organization-scoped session to inspect another organization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListAdminTeamSeatsQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub q: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// Assign a seat inside an organization from the admin/ops surface.
+///
+/// Capacity follows the subscription's own `seat_policy`: `strict` refuses an
+/// assignment past `seats_purchased`, `flex_overflow` allows it. The target
+/// must be an active member of the organization (validated through the IAM
+/// directory port), which is what keeps `seats_used` meaningful when an
+/// organization has far more members than purchased seats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminAssignTeamSeatCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+    pub requested_at: String,
+}
+
+/// Release an active seat assignment inside an organization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminReleaseTeamSeatCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+    pub requested_at: String,
+}
+
+/// Update the seat policy and auto-assign flag of an organization subscription.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUpdateTeamSeatPolicyCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub seat_policy: String,
+    pub auto_assign_seat: bool,
+    pub requested_at: String,
+}
+
+/// Reconcile the seat ledger of an organization with the IAM-owned roster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminReconcileTeamSeatsCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub requested_at: String,
+}
+
+/// Grant every free seat to active organization members that hold none yet.
+///
+/// This is what makes `auto_assign_seat` observable: an organization that has
+/// purchased seats but never assigned them by hand gets its seats filled from
+/// the roster, in roster order, stopping exactly at `seats_purchased`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminAllocateTeamSeatsCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub requested_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantCouponSubscriptionCommand {
     pub subject: AppMembershipSubject,
@@ -1148,6 +1239,18 @@ pub struct ReconcileTeamSeatsCommand {
     pub requested_at: String,
 }
 
+/// Fill every free seat of the organization subscription from the roster.
+///
+/// This is the operation behind `autoAssignSeat`. It exists because a purchased
+/// seat pool is not the same thing as a member list: an organization with 200
+/// members and 10 seats must license exactly 10 of them, and until an operator
+/// assigns each one the remaining seats are paid for but unused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllocateTeamSeatsCommand {
+    pub scope: AppMembershipTeamScope,
+    pub requested_at: String,
+}
+
 /// Bind the caller's unbound team subscription to an IAM organization.
 ///
 /// `scope.organization_id` is the **target** organization; `scope.user_id` is
@@ -1343,6 +1446,15 @@ pub trait AppMembershipStore {
         command: ReconcileTeamSeatsCommand,
     ) -> AppMembershipReadFuture<'a, TeamSeatReconciliation>;
 
+    /// Fills every free seat of the organization subscription from the roster.
+    ///
+    /// Idempotent: it stops at `seats_purchased` and skips members that already
+    /// hold a seat. Returns the members that received a seat.
+    fn allocate_team_seats<'a>(
+        &'a self,
+        command: AllocateTeamSeatsCommand,
+    ) -> AppMembershipReadFuture<'a, Vec<TeamSeatAssignment>>;
+
     /// Bind the caller's unbound team subscription to an organization.
     ///
     /// Idempotent for a caller whose subscription is already bound to the same
@@ -1443,6 +1555,53 @@ pub trait AdminMembershipStore {
         &'a self,
         query: ListAdminTeamSubscriptionsQuery,
     ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSubscriptionItem>>;
+
+    /// Organization seat assignments for the admin/ops surface.
+    ///
+    /// Membership-owned rows only; `seats_purchased` is not an upper bound here
+    /// because a `flex_overflow` subscription may legitimately hold more active
+    /// assignments than purchased seats.
+    fn list_admin_team_seats<'a>(
+        &'a self,
+        query: ListAdminTeamSeatsQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatItem>>;
+
+    /// Assign a seat to an active organization member from the admin surface.
+    ///
+    /// Enforces the subscription `seat_policy`, refuses a duplicate active seat,
+    /// and validates the target against the IAM directory port.
+    fn assign_admin_team_seat<'a>(
+        &'a self,
+        command: AdminAssignTeamSeatCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatItem>;
+
+    /// Release an active seat assignment from the admin surface.
+    fn release_admin_team_seat<'a>(
+        &'a self,
+        command: AdminReleaseTeamSeatCommand,
+    ) -> AdminMembershipFuture<'a, ()>;
+
+    /// Update the subscription seat policy and auto-assign flag.
+    fn update_admin_team_seat_policy<'a>(
+        &'a self,
+        command: AdminUpdateTeamSeatPolicyCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem>;
+
+    /// Revoke seat assignments whose user IAM no longer reports as an active
+    /// organization member. Idempotent: a second call revokes nothing.
+    fn reconcile_admin_team_seats<'a>(
+        &'a self,
+        command: AdminReconcileTeamSeatsCommand,
+    ) -> AdminMembershipFuture<'a, TeamSeatReconciliation>;
+
+    /// Fills every free seat from the organization roster.
+    ///
+    /// Idempotent: it stops at `seats_purchased` and skips members that already
+    /// hold a seat. Returns the members that received a seat.
+    fn allocate_admin_team_seats<'a>(
+        &'a self,
+        command: AdminAllocateTeamSeatsCommand,
+    ) -> AdminMembershipFuture<'a, Vec<AdminTeamSeatItem>>;
 }
 
 #[cfg(test)]

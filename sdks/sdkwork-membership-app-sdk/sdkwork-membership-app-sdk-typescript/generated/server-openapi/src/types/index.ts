@@ -78,3 +78,4 @@ export type { TeamSeatsListResponse } from './team-seats-list-response';
 export type { TeamSeatsCreateResponse201 } from './team-seats-create-response201';
 export type { TeamSeatsReconcileResponse } from './team-seats-reconcile-response';
 export type { TeamSeatsPolicyUpdateResponse } from './team-seats-policy-update-response';
+export type { TeamSeatsAllocateResponse } from './team-seats-allocate-response';

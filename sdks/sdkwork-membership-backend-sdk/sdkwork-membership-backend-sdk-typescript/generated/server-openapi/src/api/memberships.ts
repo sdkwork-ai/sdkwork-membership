@@ -1,8 +1,76 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSeatAssignCommand, AdminTeamSeatItem, AdminTeamSeatPolicyCommand, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
 
+
+export class MembershipsTeamSeatPolicyApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Update the organization seat policy. */
+  async update(body: AdminTeamSeatPolicyCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSubscriptionItem> {
+    return this.client.request<AdminTeamSubscriptionItem>(backendApiPath(`/memberships/team_seats/policy`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'PATCH' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+}
+
+export interface MembershipsTeamSeatsListParams {
+  organizationId: string;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface MembershipsTeamSeatsDeleteParams {
+  organizationId: string;
+}
+
+export class MembershipsTeamSeatsApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Organization (team) seat assignments list. */
+  async list(params: MembershipsTeamSeatsListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminTeamSeatItem[]; pageInfo: PageInfo; }> {
+    const query = buildQueryString([
+      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'q', value: params.q, style: 'form', explode: true, allowReserved: false },
+      { name: 'page', value: params.page, style: 'form', explode: true, allowReserved: false },
+      { name: 'page_size', value: params.pageSize, style: 'form', explode: true, allowReserved: false },
+    ]);
+    return this.client.request<{ items: AdminTeamSeatItem[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/team_seats`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
+  }
+
+/** Assign an organization seat assignment. */
+  async create(body: AdminTeamSeatAssignCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSeatItem> {
+    return this.client.request<AdminTeamSeatItem>(backendApiPath(`/memberships/team_seats`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+/** Release an organization seat assignment. */
+  async delete(userId: string, params: MembershipsTeamSeatsDeleteParams, requestOptions?: ApiRequestOptions): Promise<void> {
+    const query = buildQueryString([
+      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
+    ]);
+    return this.client.request<void>(appendQueryString(backendApiPath(`/memberships/team_seats/${serializePathParameter(userId, { name: 'userId', style: 'simple', explode: false })}`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'DELETE' as any });
+  }
+
+/** Reconcile organization seats with the IAM roster. */
+  async reconcile(body: AdminTeamSeatsReconcileCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSeatReconciliation> {
+    return this.client.request<AdminTeamSeatReconciliation>(backendApiPath(`/memberships/team_seats/reconcile`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+/** Fill every free organization seat from the IAM roster. */
+  async allocate(body: AdminTeamSeatsReconcileCommand, requestOptions?: ApiRequestOptions): Promise<{ items: AdminTeamSeatItem[]; pageInfo: PageInfo; }> {
+    return this.client.request<{ items: AdminTeamSeatItem[]; pageInfo: PageInfo; }>(backendApiPath(`/memberships/team_seats/allocate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'page' });
+  }
+}
 
 export interface MembershipsTeamSubscriptionsListParams {
   q?: string;
@@ -276,6 +344,8 @@ export class MembershipsApi {
   public readonly entitlements: MembershipsEntitlementsApi;
   public readonly metaCatalog: MembershipsMetaCatalogApi;
   public readonly teamSubscriptions: MembershipsTeamSubscriptionsApi;
+  public readonly teamSeats: MembershipsTeamSeatsApi;
+  public readonly teamSeatPolicy: MembershipsTeamSeatPolicyApi;
 
   constructor(client: HttpClient) {
     this.plans = new MembershipsPlansApi(client);
@@ -285,6 +355,8 @@ export class MembershipsApi {
     this.entitlements = new MembershipsEntitlementsApi(client);
     this.metaCatalog = new MembershipsMetaCatalogApi(client);
     this.teamSubscriptions = new MembershipsTeamSubscriptionsApi(client);
+    this.teamSeats = new MembershipsTeamSeatsApi(client);
+    this.teamSeatPolicy = new MembershipsTeamSeatPolicyApi(client);
   }
 
 }

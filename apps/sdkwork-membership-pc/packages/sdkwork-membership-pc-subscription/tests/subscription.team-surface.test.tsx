@@ -141,6 +141,7 @@ function createFakePort(options: FakePortOptions) {
       organizationId === TEAM_ORGANIZATION_ID ? "Acme Team" : "Acme"
     )),
     reconcileSeats: vi.fn(async () => ({ revokedCount: 0, seatsPurchased: 0, seatsUsed: 0 })),
+    allocateSeats: vi.fn(async () => []),
     revokeSeat: vi.fn(async () => undefined),
     startCheckout,
     switchOrganization,

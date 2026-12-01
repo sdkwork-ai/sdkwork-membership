@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, patch, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use serde::Deserialize;
 use sqlx::PgPool;
@@ -28,17 +28,21 @@ use sdkwork_membership_repository_sqlx::{
     is_valid_membership_purchase_model, AdminMembershipPackageGroupMutation,
     AdminMembershipPackageMutation, AdminMembershipPlanMutation, AdminMembershipStore,
     AdminMembershipSubject, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
+    is_valid_membership_seat_policy, AdminAssignTeamSeatCommand, AdminReconcileTeamSeatsCommand,
+    AdminReleaseTeamSeatCommand, AdminUpdateTeamSeatPolicyCommand,
+    AdminAllocateTeamSeatsCommand,
     CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
     CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
     DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
     ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
     ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
-    ListAdminMembershipPlansQuery, ListAdminTeamSubscriptionsQuery,
+    ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
     PostgresCommerceMembershipStore, RetrieveAdminMembershipMemberQuery,
     TimestampMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
     UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
     UpdateAdminMembershipPlanCommand,
 };
+use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_utils_rust::{MAX_LIST_PAGE, MAX_LIST_PAGE_SIZE};
 use sdkwork_web_core::WebRequestContext;
 
@@ -177,6 +181,45 @@ struct AdminMembershipMembershipStatusRequest {
     status: Option<String>,
 }
 
+/// Query for the admin/ops organization seat assignment page.
+///
+/// `organization_id` selects the licensed organization; it is an explicit
+/// request parameter on this ops surface (never an identity header), so an
+/// operator inspects any organization in their tenant without switching the
+/// session into that organization.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSeatsQuery {
+    organization_id: Option<String>,
+    q: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
+/// Body of `POST /backend/v3/api/memberships/team_seats`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSeatAssignRequest {
+    organization_id: Option<String>,
+    user_id: Option<String>,
+}
+
+/// Body of `PATCH /backend/v3/api/memberships/team_seats/policy`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSeatPolicyRequest {
+    organization_id: Option<String>,
+    seat_policy: Option<String>,
+    auto_assign_seat: Option<bool>,
+}
+
+/// Body of `POST /backend/v3/api/memberships/team_seats/reconcile`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSeatsReconcileRequest {
+    organization_id: Option<String>,
+}
+
 pub fn admin_membership_router_with_postgres_pool(pool: PgPool) -> Router {
     let store = Arc::new(PostgresCommerceMembershipStore::new(pool));
     admin_membership_router_with_store(
@@ -230,6 +273,26 @@ pub fn admin_membership_router_with_store(
         .route(
             "/backend/v3/api/memberships/team_subscriptions",
             get(list_team_subscriptions),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_seats",
+            get(list_team_seats).post(assign_team_seat),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_seats/{userId}",
+            delete(release_team_seat),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_seats/policy",
+            patch(update_team_seat_policy),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_seats/reconcile",
+            post(reconcile_team_seats),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_seats/allocate",
+            post(allocate_team_seats),
         )
         .route(
             "/backend/v3/api/memberships/meta/catalog",
@@ -873,6 +936,217 @@ fn admin_membership_subject_from_context(
     })
 }
 
+/// `GET /backend/v3/api/memberships/team_seats`.
+async fn list_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    Query(params): Query<AdminTeamSeatsQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let organization_id = require_admin_organization_id(params.organization_id.as_deref())?;
+            let items = state
+                .store
+                .list_admin_team_seats(ListAdminTeamSeatsQuery {
+                    subject,
+                    organization_id,
+                    q: normalize_optional_bounded_text(params.q.as_deref(), "seat q", MAX_CODE_LEN)?,
+                    page: normalize_list_page(params.page)?,
+                    page_size: normalize_list_page_size(params.page_size)?,
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(items)
+        }
+        .await,
+    )
+}
+
+/// `POST /backend/v3/api/memberships/team_seats`.
+async fn assign_team_seat(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_created(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request =
+                parse_body::<AdminTeamSeatAssignRequest>(&body, "membership team seat")?;
+            let organization_id =
+                require_admin_organization_id(request.organization_id.as_deref())?;
+            let user_id = normalize_path_id(
+                request.user_id.as_deref().unwrap_or_default(),
+                "membership team seat user id",
+            )?;
+            let item = state
+                .store
+                .assign_admin_team_seat(AdminAssignTeamSeatCommand {
+                    subject,
+                    organization_id,
+                    target_user_id: user_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+/// `DELETE /backend/v3/api/memberships/team_seats/{userId}`.
+async fn release_team_seat(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    Path(user_id): Path<String>,
+    Query(params): Query<AdminTeamSeatsQuery>,
+) -> axum::response::Response {
+    finish_api_no_content(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let organization_id =
+                require_admin_organization_id(params.organization_id.as_deref())?;
+            let user_id = normalize_path_id(&user_id, "membership team seat user id")?;
+            state
+                .store
+                .release_admin_team_seat(AdminReleaseTeamSeatCommand {
+                    subject,
+                    organization_id,
+                    target_user_id: user_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(())
+        }
+        .await,
+    )
+}
+
+/// `PATCH /backend/v3/api/memberships/team_seats/policy`.
+async fn update_team_seat_policy(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request = parse_body::<AdminTeamSeatPolicyRequest>(&body, "membership team seat policy")?;
+            let organization_id =
+                require_admin_organization_id(request.organization_id.as_deref())?;
+            let seat_policy = normalize_seat_policy(request.seat_policy.as_deref())?;
+            let item = state
+                .store
+                .update_admin_team_seat_policy(AdminUpdateTeamSeatPolicyCommand {
+                    subject,
+                    organization_id,
+                    seat_policy,
+                    auto_assign_seat: request.auto_assign_seat.unwrap_or(true),
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+/// `POST /backend/v3/api/memberships/team_seats/reconcile`.
+async fn reconcile_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request =
+                parse_body::<AdminTeamSeatsReconcileRequest>(&body, "membership team seat reconcile")?;
+            let organization_id =
+                require_admin_organization_id(request.organization_id.as_deref())?;
+            let outcome = state
+                .store
+                .reconcile_admin_team_seats(AdminReconcileTeamSeatsCommand {
+                    subject,
+                    organization_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(outcome)
+        }
+        .await,
+    )
+}
+
+/// `POST /backend/v3/api/memberships/team_seats/allocate`.
+async fn allocate_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request =
+                parse_body::<AdminTeamSeatsReconcileRequest>(&body, "membership team seat allocate")?;
+            let organization_id =
+                require_admin_organization_id(request.organization_id.as_deref())?;
+            let granted = state
+                .store
+                .allocate_admin_team_seats(AdminAllocateTeamSeatsCommand {
+                    subject,
+                    organization_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(granted)
+        }
+        .await,
+    )
+}
+
+/// The license target is always an explicit request value on the ops surface.
+fn require_admin_organization_id(value: Option<&str>) -> Result<String, ApiProblem> {
+    let organization_id = value.unwrap_or_default().trim();
+    if organization_id.is_empty() {
+        return Err(ApiProblem::bad_request(
+            "organizationId is required for organization team seat operations",
+        ));
+    }
+    Ok(organization_id.to_owned())
+}
+
+fn normalize_seat_policy(value: Option<&str>) -> Result<String, ApiProblem> {
+    let policy = value.unwrap_or_default().trim().to_ascii_lowercase();
+    if !is_valid_membership_seat_policy(&policy) {
+        return Err(ApiProblem::bad_request(
+            "membership team seat policy must be strict or flex_overflow",
+        ));
+    }
+    Ok(policy)
+}
+
+/// Maps seat domain rejections onto their HTTP semantics.
+///
+/// The business reason (`seat_capacity_exceeded`, `not_organization_member`,
+/// `seat_management_forbidden`, ...) stays in the problem message prefix, which
+/// is what the backend consoles already surface for catalog failures.
+fn map_admin_team_seat_error(error: CommerceServiceError) -> ApiProblem {
+    ApiProblem::from_service("membership organization seat operation is unavailable", error)
+}
+
 fn parse_body<T>(body: &[u8], entity_name: &str) -> Result<T, ApiProblem>
 where
     T: for<'de> Deserialize<'de>,
@@ -1489,5 +1763,41 @@ mod tests {
         assert!(normalize_list_page_size(Some(0)).is_err());
         assert!(normalize_list_page_size(Some(201)).is_err());
         assert!(normalize_list_page_size(Some(-20)).is_err());
+    }
+
+    /// A seat operation must always name its organization: this is a
+    /// tenant-wide ops surface, so "the caller's organization" is not a
+    /// meaningful default and silently guessing it would license the wrong
+    /// customer.
+    #[test]
+    fn seat_operations_require_a_non_blank_organization_id() {
+        assert_eq!(
+            "org-1",
+            require_admin_organization_id(Some("  org-1  ")).expect("trimmed organization")
+        );
+        for rejected in [None, Some(""), Some("   ")] {
+            assert!(
+                require_admin_organization_id(rejected).is_err(),
+                "{rejected:?} must be rejected",
+            );
+        }
+    }
+
+    #[test]
+    fn seat_policy_accepts_only_the_declared_vocabulary() {
+        assert_eq!(
+            "strict",
+            normalize_seat_policy(Some("STRICT")).expect("strict policy")
+        );
+        assert_eq!(
+            "flex_overflow",
+            normalize_seat_policy(Some(" flex_overflow ")).expect("flex policy")
+        );
+        for rejected in [None, Some(""), Some("unlimited"), Some("strict; DROP TABLE")] {
+            assert!(
+                normalize_seat_policy(rejected).is_err(),
+                "{rejected:?} must be rejected",
+            );
+        }
     }
 }

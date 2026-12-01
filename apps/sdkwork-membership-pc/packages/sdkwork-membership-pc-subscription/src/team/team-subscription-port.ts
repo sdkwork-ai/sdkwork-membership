@@ -275,6 +275,15 @@ export interface SdkworkTeamSubscriptionPort {
   /** Reconciles the seat ledger with the IAM-owned roster. */
   reconcileSeats(): Promise<SdkworkTeamSeatReconciliationResult>;
   /**
+   * Fills every free seat from the organization roster.
+   *
+   * This is what `autoAssignSeat` promises: a subscription that bought more
+   * seats than it has assigned gets them handed to active members who hold
+   * none, stopping exactly at `seatsPurchased`. Idempotent — when no free seat
+   * remains it grants nothing and returns an empty list.
+   */
+  allocateSeats(): Promise<readonly SdkworkTeamSeatAssignmentResult[]>;
+  /**
    * Binds the caller's unbound team subscription to an organization.
    *
    * This is the second half of the "buy first, bind later" rule: the buyer paid

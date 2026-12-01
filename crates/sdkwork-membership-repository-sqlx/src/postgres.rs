@@ -4,6 +4,7 @@ use std::sync::Arc;
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_directory_repository_sqlx::{
     organization_capability, IamDirectoryError, IamOrganizationDirectory,
+    IamOrganizationMemberQuery,
     SqlxIamOrganizationDirectory,
 };
 use sdkwork_utils_rust::{SdkWorkCommandData, SdkWorkPageData};
@@ -36,6 +37,10 @@ use crate::{
     AdminMembershipEntitlementItem, AdminMembershipFuture, AdminMembershipMemberItem,
     AdminMembershipPackageGroupItem, AdminMembershipPackageItem, AdminMembershipPlanItem,
     AdminMembershipStore, AdminTeamSubscriptionItem, AppMembershipBenefitItem,
+    AdminAssignTeamSeatCommand, AdminMembershipSubject, AdminReconcileTeamSeatsCommand,
+    AdminReleaseTeamSeatCommand, AdminTeamSeatItem, AdminUpdateTeamSeatPolicyCommand,
+    ListAdminTeamSeatsQuery,
+    AdminAllocateTeamSeatsCommand, AllocateTeamSeatsCommand,
     AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
     AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipListQuery,
     AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPlanItem,
@@ -798,6 +803,15 @@ impl AppMembershipStore for PostgresCommerceMembershipStore {
         })
     }
 
+    fn allocate_team_seats<'a>(
+        &'a self,
+        command: AllocateTeamSeatsCommand,
+    ) -> AppMembershipReadFuture<'a, Vec<TeamSeatAssignment>> {
+        Box::pin(async move {
+            allocate_team_seats(&self.pool, self.organization_directory.as_ref(), command).await
+        })
+    }
+
     fn bind_team_subscription<'a>(
         &'a self,
         command: BindTeamSubscriptionCommand,
@@ -926,6 +940,61 @@ impl AdminMembershipStore for PostgresCommerceMembershipStore {
         query: ListAdminTeamSubscriptionsQuery,
     ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSubscriptionItem>> {
         Box::pin(async move { list_admin_team_subscriptions(&self.pool, query).await })
+    }
+
+    fn list_admin_team_seats<'a>(
+        &'a self,
+        query: ListAdminTeamSeatsQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatItem>> {
+        Box::pin(async move { list_admin_team_seats(&self.pool, query).await })
+    }
+
+    fn assign_admin_team_seat<'a>(
+        &'a self,
+        command: AdminAssignTeamSeatCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatItem> {
+        Box::pin(async move {
+            assign_admin_team_seat(&self.pool, self.organization_directory.as_ref(), command).await
+        })
+    }
+
+    fn release_admin_team_seat<'a>(
+        &'a self,
+        command: AdminReleaseTeamSeatCommand,
+    ) -> AdminMembershipFuture<'a, ()> {
+        Box::pin(async move {
+            release_admin_team_seat(&self.pool, self.organization_directory.as_ref(), command).await
+        })
+    }
+
+    fn update_admin_team_seat_policy<'a>(
+        &'a self,
+        command: AdminUpdateTeamSeatPolicyCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem> {
+        Box::pin(async move {
+            update_admin_team_seat_policy(&self.pool, self.organization_directory.as_ref(), command)
+                .await
+        })
+    }
+
+    fn reconcile_admin_team_seats<'a>(
+        &'a self,
+        command: AdminReconcileTeamSeatsCommand,
+    ) -> AdminMembershipFuture<'a, TeamSeatReconciliation> {
+        Box::pin(async move {
+            reconcile_admin_team_seats(&self.pool, self.organization_directory.as_ref(), command)
+                .await
+        })
+    }
+
+    fn allocate_admin_team_seats<'a>(
+        &'a self,
+        command: AdminAllocateTeamSeatsCommand,
+    ) -> AdminMembershipFuture<'a, Vec<AdminTeamSeatItem>> {
+        Box::pin(async move {
+            allocate_admin_team_seats(&self.pool, self.organization_directory.as_ref(), command)
+                .await
+        })
     }
 }
 
@@ -2121,6 +2190,195 @@ async fn list_admin_team_subscriptions(
         })
         .collect();
     Ok(offset_page(items, total, params))
+}
+
+/// Admin/ops organization seat assignment page.
+///
+/// Unlike the app-surface read this is not bounded by `seats_purchased`: a
+/// `flex_overflow` subscription may hold more active assignments than purchased
+/// seats, and the ops surface must be able to see (and repair) them.
+async fn list_admin_team_seats(
+    pool: &PgPool,
+    query: ListAdminTeamSeatsQuery,
+) -> AppMembershipResult<SdkWorkPageData<AdminTeamSeatItem>> {
+    let params = MembershipListQuery {
+        page: query.page,
+        page_size: query.page_size,
+        cursor: None,
+        category: None,
+        audience: None,
+    }
+    .offset_params();
+    let tenant_id = tenant_id_text(query.subject.tenant_id);
+    let organization_id = query.organization_id.trim();
+    if organization_id.is_empty() {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_inactive: organization id is required",
+        ));
+    }
+    let search_pattern = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("%{}%", escape_like_pattern(value)));
+
+    let subscription_id = sqlx::query_scalar::<_, String>(
+        r#"
+        SELECT id
+        FROM membership_subscription
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND category = 'token'
+          AND subject_type = 'organization'
+          AND subject_id = CAST($2 AS TEXT)
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(&tenant_id)
+    .bind(organization_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(sql_error)?;
+    let Some(subscription_id) = subscription_id else {
+        return Ok(offset_page(Vec::new(), 0, params));
+    };
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM membership_seat_assignment sa
+        WHERE sa.tenant_id = CAST($1 AS TEXT)
+          AND sa.subscription_id = $2
+          AND sa.state = 'active'
+          AND (
+            $3 IS NULL
+            OR sa.user_id ILIKE $3 ESCAPE '\'
+            OR COALESCE(sa.member_display_name, '') ILIKE $3 ESCAPE '\'
+          )
+        "#,
+    )
+    .bind(&tenant_id)
+    .bind(&subscription_id)
+    .bind(search_pattern.as_deref())
+    .fetch_one(pool)
+    .await
+    .map_err(sql_error)?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            sa.user_id,
+            sa.membership_id,
+            CAST(sa.seat_no AS INTEGER) AS seat_no,
+            CAST(sa.assigned_at AS TEXT) AS assigned_at,
+            sa.member_display_name,
+            sa.assigned_by_user_id
+        FROM membership_seat_assignment sa
+        WHERE sa.tenant_id = CAST($1 AS TEXT)
+          AND sa.subscription_id = $2
+          AND sa.state = 'active'
+          AND (
+            $3 IS NULL
+            OR sa.user_id ILIKE $3 ESCAPE '\'
+            OR COALESCE(sa.member_display_name, '') ILIKE $3 ESCAPE '\'
+          )
+        ORDER BY sa.seat_no ASC, sa.user_id ASC
+        LIMIT $4 OFFSET $5
+        "#,
+    )
+    .bind(&tenant_id)
+    .bind(&subscription_id)
+    .bind(search_pattern.as_deref())
+    .bind(params.page_size)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(sql_error)?;
+
+    let items = rows
+        .iter()
+        .map(|row| AdminTeamSeatItem {
+            user_id: string_cell(row, "user_id"),
+            membership_id: optional_string_cell(row, "membership_id"),
+            seat_no: integer_cell(row, "seat_no") as i64,
+            assigned_at: string_cell(row, "assigned_at"),
+            member_display_name: optional_string_cell(row, "member_display_name")
+                .filter(|value| !value.trim().is_empty()),
+            assigned_by_user_id: optional_string_cell(row, "assigned_by_user_id")
+                .filter(|value| !value.trim().is_empty()),
+        })
+        .collect();
+    Ok(offset_page(items, total, params))
+}
+
+/// Loads one organization (team) subscription ops row.
+///
+/// Mirrors the projection used by [`list_admin_team_subscriptions`] so the
+/// policy mutation returns exactly what the following list read would show.
+async fn load_admin_team_subscription(
+    pool: &PgPool,
+    tenant_id: i64,
+    organization_id: &str,
+) -> AppMembershipResult<Option<AdminTeamSubscriptionItem>> {
+    let tenant_id = tenant_id_text(tenant_id);
+    let row = sqlx::query(
+        r#"
+        SELECT
+            ms.id AS subscription_id,
+            ms.subject_id AS organization_id,
+            ms.plan_id AS plan_id,
+            l.name AS plan_name,
+            ms.status,
+            CAST(ms.starts_at AS TEXT) AS starts_at,
+            CAST(ms.expires_at AS TEXT) AS expires_at,
+            CAST(COALESCE(ms.seats_purchased, 1) AS INTEGER) AS seats_purchased,
+            CAST(COALESCE(ms.seats_used, 0) AS INTEGER) AS seats_used,
+            ms.seat_policy,
+            CAST(COALESCE(ms.auto_assign_seat, 1) AS INTEGER) AS auto_assign_seat,
+            ms.owner_user_id,
+            CAST(ms.created_at AS TEXT) AS created_at,
+            CAST(ms.updated_at AS TEXT) AS updated_at
+        FROM membership_subscription ms
+        LEFT JOIN membership_plan l ON l.id = ms.plan_id
+        WHERE ms.tenant_id = CAST($1 AS TEXT)
+          AND ms.category = 'token'
+          AND ms.subject_type = 'organization'
+          AND ms.subject_id = CAST($2 AS TEXT)
+        ORDER BY ms.created_at DESC, ms.id DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(&tenant_id)
+    .bind(organization_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(sql_error)?;
+    Ok(row.as_ref().map(|row| {
+        let seats_purchased = integer_cell(row, "seats_purchased").max(1);
+        let seats_used = integer_cell(row, "seats_used").max(0);
+        AdminTeamSubscriptionItem {
+            subscription_id: string_cell(row, "subscription_id"),
+            organization_id: string_cell(row, "organization_id"),
+            plan_id: string_cell(row, "plan_id"),
+            plan_name: optional_string_cell(row, "plan_name")
+                .filter(|value| !value.trim().is_empty()),
+            status: string_cell(row, "status"),
+            starts_at: string_cell(row, "starts_at"),
+            expires_at: string_cell(row, "expires_at"),
+            seats_purchased,
+            seats_used,
+            seats_available: (seats_purchased - seats_used).max(0),
+            seat_policy: match string_cell(row, "seat_policy").as_str() {
+                "flex_overflow" => "flex_overflow".to_owned(),
+                _ => "strict".to_owned(),
+            },
+            auto_assign_seat: integer_cell(row, "auto_assign_seat") != 0,
+            owner_user_id: string_cell(row, "owner_user_id"),
+            created_at: string_cell(row, "created_at"),
+            updated_at: string_cell(row, "updated_at"),
+        }
+    }))
 }
 
 async fn load_admin_membership_plan(
@@ -6724,6 +6982,293 @@ async fn revoke_team_seat(
         .await
         .map_err(|error| store_error("failed to commit team seat revocation", error))?;
     Ok(())
+}
+
+/// Admin/ops variant of [`assign_team_seat`].
+///
+/// The tenant comes from the backend principal and the organization from the
+/// request, so an operator can license an organization without holding an
+/// organization-scoped session. Authorization stays IAM-owned: the caller must
+/// hold `TEAM_SEAT_MANAGE` in that organization, exactly like the app surface.
+async fn assign_admin_team_seat(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminAssignTeamSeatCommand,
+) -> AppMembershipResult<AdminTeamSeatItem> {
+    let scope = admin_team_scope(&command.subject, &command.organization_id)?;
+    let assigned = assign_team_seat(
+        pool,
+        organization_directory,
+        AssignTeamSeatCommand {
+            scope,
+            target_user_id: command.target_user_id,
+            requested_at: command.requested_at.clone(),
+        },
+    )
+    .await?;
+    Ok(AdminTeamSeatItem {
+        user_id: assigned.user_id,
+        membership_id: assigned.membership_id,
+        seat_no: assigned.seat_no,
+        assigned_at: assigned.assigned_at,
+        member_display_name: None,
+        assigned_by_user_id: None,
+    })
+}
+
+/// Admin/ops variant of [`revoke_team_seat`].
+async fn release_admin_team_seat(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminReleaseTeamSeatCommand,
+) -> AppMembershipResult<()> {
+    let scope = admin_team_scope(&command.subject, &command.organization_id)?;
+    revoke_team_seat(
+        pool,
+        organization_directory,
+        RevokeTeamSeatCommand {
+            scope,
+            target_user_id: command.target_user_id,
+            requested_at: command.requested_at,
+        },
+    )
+    .await
+}
+
+/// Admin/ops variant of [`update_team_seat_policy`] returning the ops row.
+async fn update_admin_team_seat_policy(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminUpdateTeamSeatPolicyCommand,
+) -> AppMembershipResult<AdminTeamSubscriptionItem> {
+    let scope = admin_team_scope(&command.subject, &command.organization_id)?;
+    update_team_seat_policy(
+        pool,
+        organization_directory,
+        UpdateTeamSeatPolicyCommand {
+            scope,
+            seat_policy: command.seat_policy,
+            auto_assign_seat: command.auto_assign_seat,
+            requested_at: command.requested_at,
+        },
+    )
+    .await?;
+    load_admin_team_subscription(pool, command.subject.tenant_id, &command.organization_id)
+        .await?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found(
+                "team_subscription_not_found: organization has no team subscription",
+            )
+        })
+}
+
+/// Admin/ops variant of [`reconcile_team_seats`].
+async fn reconcile_admin_team_seats(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminReconcileTeamSeatsCommand,
+) -> AppMembershipResult<TeamSeatReconciliation> {
+    let scope = admin_team_scope(&command.subject, &command.organization_id)?;
+    reconcile_team_seats(
+        pool,
+        organization_directory,
+        ReconcileTeamSeatsCommand {
+            scope,
+            requested_at: command.requested_at,
+        },
+    )
+    .await
+}
+
+/// Grants every free seat to active members that do not hold one yet.
+///
+/// This is the operation that makes `auto_assign_seat` real. The flag alone was
+/// previously stored and never acted on, so an organization that bought seats
+/// and kept the flag on still displayed "Available N" indefinitely until an
+/// administrator assigned each seat by hand. Running it is idempotent: it stops
+/// as soon as `seats_used` reaches `seats_purchased`, and members that already
+/// hold a seat are skipped by the assignment command itself.
+///
+/// Returns the members that received a seat.
+async fn allocate_admin_team_seats(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminAllocateTeamSeatsCommand,
+) -> AppMembershipResult<Vec<AdminTeamSeatItem>> {
+    let scope = admin_team_scope(&command.subject, &command.organization_id)?;
+    let granted = allocate_seats_for_scope(
+        pool,
+        organization_directory,
+        scope,
+        &command.requested_at,
+    )
+    .await?;
+    Ok(granted
+        .into_iter()
+        .map(|(assignment, display_name)| AdminTeamSeatItem {
+            user_id: assignment.user_id,
+            membership_id: assignment.membership_id,
+            seat_no: assignment.seat_no,
+            assigned_at: assignment.assigned_at,
+            member_display_name: display_name,
+            assigned_by_user_id: None,
+        })
+        .collect())
+}
+
+/// App-surface variant of [`allocate_admin_team_seats`].
+///
+/// The organization comes from the authenticated organization-scoped principal,
+/// so a team owner can fill their own seat pool without naming the organization.
+async fn allocate_team_seats(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AllocateTeamSeatsCommand,
+) -> AppMembershipResult<Vec<TeamSeatAssignment>> {
+    let granted =
+        allocate_seats_for_scope(pool, organization_directory, command.scope, &command.requested_at)
+            .await?;
+    Ok(granted
+        .into_iter()
+        .map(|(assignment, _display_name)| assignment)
+        .collect())
+}
+
+/// Shared seat-allocation core: fills free seats from the IAM roster.
+///
+/// Returns the granted assignments paired with the roster display name captured
+/// at allocation time.
+async fn allocate_seats_for_scope(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    scope: AppMembershipTeamScope,
+    requested_at: &str,
+) -> AppMembershipResult<Vec<(TeamSeatAssignment, Option<String>)>> {
+    ensure_bound_team_scope(pool, &scope).await?;
+    authorize_team_seat_management(organization_directory, &scope).await?;
+
+    let subscription = load_team_subscription_row(pool, &scope.tenant_id, &scope.organization_id)
+        .await?
+        .ok_or_else(|| {
+            CommerceServiceError::conflict(
+                "team_subscription_inactive: organization has no active team subscription",
+            )
+        })?;
+    if !matches!(
+        subscription.status.as_str(),
+        "active" | "pending_activation" | "grace_period"
+    ) {
+        return Err(CommerceServiceError::conflict(
+            "team_subscription_inactive: team subscription is not active",
+        ));
+    }
+
+    let free_seats = (subscription.seats_purchased - subscription.seats_used).max(0);
+    if free_seats == 0 {
+        return Ok(Vec::new());
+    }
+
+    // Members already holding a seat are skipped instead of relearned from the
+    // directory: the seat table is the authoritative ledger of who is licensed.
+    let assigned_user_ids: std::collections::HashSet<String> = sqlx::query_scalar::<_, String>(
+        r#"
+        SELECT user_id
+        FROM membership_seat_assignment
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND subscription_id = $2
+          AND state = 'active'
+        "#,
+    )
+    .bind(&scope.tenant_id)
+    .bind(&subscription.subscription_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| store_error("failed to load active seat holders", error))?
+    .into_iter()
+    .collect();
+
+    let mut remaining = free_seats;
+    let mut offset: i64 = 0;
+    const PAGE_LIMIT: i64 = 200;
+    let mut granted = Vec::new();
+
+    'pages: loop {
+        let members = organization_directory
+            .list_active_members(
+                &scope.tenant_id,
+                &scope.organization_id,
+                sqlx_iam_member_query(offset, PAGE_LIMIT),
+            )
+            .await
+            .map_err(|error| {
+                directory_error("failed to list active organization members for seat allocation", error)
+            })?;
+        if members.is_empty() {
+            break;
+        }
+        let page_len = members.len();
+        for member in members {
+            if remaining == 0 {
+                break 'pages;
+            }
+            if assigned_user_ids.contains(&member.user_id) {
+                continue;
+            }
+            let assigned = assign_team_seat(
+                pool,
+                organization_directory,
+                AssignTeamSeatCommand {
+                    scope: scope.clone(),
+                    target_user_id: member.user_id.clone(),
+                    requested_at: requested_at.to_owned(),
+                },
+            )
+            .await?;
+            remaining -= 1;
+            granted.push((assigned, member.display_name));
+        }
+        if page_len < PAGE_LIMIT as usize {
+            break;
+        }
+        offset += PAGE_LIMIT;
+    }
+
+    Ok(granted)
+}
+
+/// Builds the IAM directory member page query used by seat allocation.
+fn sqlx_iam_member_query(
+    offset: i64,
+    limit: i64,
+) -> IamOrganizationMemberQuery {
+    IamOrganizationMemberQuery {
+        q: None,
+        offset,
+        limit,
+    }
+}
+
+/// Projects an admin subject plus an explicit organization id onto the app
+/// team scope the seat operations already implement.
+///
+/// The operator is the acting principal: IAM evaluates `TEAM_SEAT_MANAGE` for
+/// that operator inside `organization_id`, so an operator without the
+/// capability is refused exactly as on the app surface.
+fn admin_team_scope(
+    subject: &AdminMembershipSubject,
+    organization_id: &str,
+) -> AppMembershipResult<AppMembershipTeamScope> {
+    let organization_id = organization_id.trim();
+    if organization_id.is_empty() {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_inactive: organization id is required",
+        ));
+    }
+    Ok(AppMembershipTeamScope {
+        tenant_id: tenant_id_text(subject.tenant_id),
+        organization_id: organization_id.to_owned(),
+        user_id: subject.operator_id.to_string(),
+    })
 }
 
 async fn update_team_seat_policy(

@@ -150,3 +150,73 @@ fn team_subscriptions_contract_declares_the_standard_envelope_and_permission() {
         assert_eq!("string", item[field]["type"], "{field} must be a string id");
     }
 }
+
+/// The admin console must be able to license organizations, not only read
+/// their subscription rows: seat assignment, release, policy, and reconciliation
+/// are the operations that make a purchased seat usable.
+#[test]
+fn admin_team_seat_operations_are_mounted_on_the_admin_router() {
+    for (route, handler) in [
+        (
+            "/backend/v3/api/memberships/team_seats",
+            "get(list_team_seats).post(assign_team_seat)",
+        ),
+        (
+            "/backend/v3/api/memberships/team_seats/{userId}",
+            "delete(release_team_seat)",
+        ),
+        (
+            "/backend/v3/api/memberships/team_seats/policy",
+            "patch(update_team_seat_policy)",
+        ),
+        (
+            "/backend/v3/api/memberships/team_seats/reconcile",
+            "post(reconcile_team_seats)",
+        ),
+    ] {
+        assert!(
+            ADMIN_ROUTER_SOURCE.contains(route),
+            "the admin router must mount {route}",
+        );
+        assert!(
+            ADMIN_ROUTER_SOURCE.contains(handler),
+            "{route} must be handled by {handler}",
+        );
+    }
+}
+
+/// Admin seat handlers resolve the organization from the explicit request
+/// value and keep the tenant on the backend principal; they must never read an
+/// identity projection header.
+#[test]
+fn admin_team_seat_handlers_scope_by_request_and_principal() {
+    for handler_name in [
+        "async fn list_team_seats(",
+        "async fn assign_team_seat(",
+        "async fn release_team_seat(",
+        "async fn update_team_seat_policy(",
+        "async fn reconcile_team_seats(",
+    ] {
+        let handler = ADMIN_ROUTER_SOURCE
+            .split(handler_name)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{handler_name} must exist"))
+            .split("\nasync fn ")
+            .next()
+            .unwrap_or_default();
+        assert!(
+            handler.contains("admin_membership_subject_from_context(&ctx)"),
+            "{handler_name} must take the tenant from the backend principal",
+        );
+        assert!(
+            handler.contains("require_admin_organization_id("),
+            "{handler_name} must require an explicit organization id",
+        );
+        for forbidden in ["x-sdkwork-organization-id", "x-organization-id", "x-tenant-id"] {
+            assert!(
+                !handler.contains(forbidden),
+                "{handler_name} must not read the {forbidden} header",
+            );
+        }
+    }
+}

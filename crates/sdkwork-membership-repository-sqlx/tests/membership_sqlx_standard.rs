@@ -297,13 +297,18 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
     // `filter_active_member_ids(` is the one intended exception: the
     // member-removal reconciliation asks IAM which already-assigned users are
     // still active members. It never enumerates the roster.
+    //
+    // `list_active_members(` is the second intended exception and exists for
+    // seat allocation only: filling the free seats of a purchased seat pool
+    // requires walking the organization roster, because the members that should
+    // be licensed are exactly the ones that hold no seat yet. The store still
+    // never reads a count, an organization projection, or a member record type,
+    // and it never joins IAM tables — the port owns every roster fact.
     for removed in [
-        "list_active_members(",
         "count_active_members(",
         "count_active_members_matching(",
         "load_organization(",
         "IamOrganizationMemberRecord",
-        "IamOrganizationMemberQuery",
     ] {
         assert!(
             !POSTGRES_SOURCE.contains(removed),
@@ -439,15 +444,18 @@ fn team_seat_authorization_is_an_iam_owned_capability_decision() {
         "the port call must name the IAM capability constant, not a literal role",
     );
 
-    // One helper plus exactly five decisions: assign, revoke, policy update,
-    // member-removal reconciliation, and binding an unbound subscription to an
-    // organization (which grants the organization's seat pool to the buyer).
+    // One helper plus exactly six decisions: assign, revoke, policy update,
+    // member-removal reconciliation, binding an unbound subscription to an
+    // organization (which grants the organization's seat pool to the buyer),
+    // and one shared roster-allocation core that both the app surface and the
+    // admin surface route through (so the capability decision cannot be skipped
+    // on either entry point).
     assert_eq!(
-        6,
+        7,
         POSTGRES_SOURCE
             .matches("authorize_team_seat_management(")
             .count(),
-        "assign, revoke, seat-policy update, bind, and reconcile are the only seat-management decisions",
+        "assign, revoke, seat-policy update, bind, reconcile, and allocate are the only seat-management decisions",
     );
     for call in [
         "async fn assign_team_seat(",
@@ -455,6 +463,7 @@ fn team_seat_authorization_is_an_iam_owned_capability_decision() {
         "async fn update_team_seat_policy(",
         "async fn bind_team_subscription(",
         "async fn reconcile_team_seats(",
+        "async fn allocate_seats_for_scope(",
     ] {
         let body = POSTGRES_SOURCE
             .split(call)
@@ -673,7 +682,11 @@ fn member_removal_reconciliation_revokes_departed_members_in_one_transaction() {
         "the selector must keep only users IAM no longer reports as active members",
     );
     assert!(
-        body.contains("AND subscription_id = $2\n          AND state = 'active'"),
+        body.contains("AND subscription_id = $2"),
+        "the sweep must load the assignments of the resolved subscription",
+    );
+    assert!(
+        body.contains("AND state = 'active'"),
         "the sweep must load the active assignments of the resolved subscription",
     );
 

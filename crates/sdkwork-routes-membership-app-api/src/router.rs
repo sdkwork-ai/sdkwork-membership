@@ -29,7 +29,7 @@ use sdkwork_membership_repository_sqlx::{
     is_valid_membership_audience, is_valid_membership_category, is_valid_membership_seat_policy,
     AppMembershipEntityIdGenerator, AppMembershipListQuery, AppMembershipPointsHistoryQuery,
     AppMembershipPurchaseOutcome, AppMembershipResult, AppMembershipStore, AppMembershipSubject,
-    AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
+    AllocateTeamSeatsCommand, AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
     FeatureAccessCheckQuery, PostgresCommerceMembershipStore, ReconcileTeamSeatsCommand,
     RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand, TeamSeatsQuery, TeamSubscriptionQuery,
     UpdateTeamSeatPolicyCommand,
@@ -338,6 +338,10 @@ fn app_membership_router_with_state(
         .route(
             "/app/v3/api/memberships/team/seats/reconcile",
             post(reconcile_team_seats),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/allocate",
+            post(allocate_team_seats),
         )
         .route(
             "/app/v3/api/memberships/team/seats/policy",
@@ -1236,6 +1240,39 @@ async fn reconcile_team_seats(
                 .await
                 .map_err(map_team_service_error)
                 .map(item_envelope)
+        }
+        .await,
+    )
+}
+
+/// `POST /app/v3/api/memberships/team/seats/allocate`.
+///
+/// Fills every free seat from the organization roster, which is what the team
+/// surface's "auto assign" policy promises. No request body: the organization
+/// scope comes from the authenticated principal.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatAllocationEnvelope<T> {
+    items: T,
+}
+
+async fn allocate_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let granted = state
+                .store
+                .allocate_team_seats(AllocateTeamSeatsCommand {
+                    scope: scope.into_scope(),
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(TeamSeatAllocationEnvelope { items: granted })
         }
         .await,
     )
