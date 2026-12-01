@@ -222,6 +222,13 @@ export function SdkworkTeamSubscriptionSurface() {
   const [switchError, setSwitchError] = useState<SdkworkTeamSubscriptionError | null>(null);
   const [isBinding, setIsBinding] = useState(false);
   const [bindErrorReason, setBindErrorReason] = useState<SdkworkTeamErrorReason | null>(null);
+  /**
+   * Package a guest was about to buy when the sign-in handoff took them away.
+   *
+   * A page-owned value, so it outlives the sign-in round trip; the plan cards
+   * open on that package's billing cycle once the viewer comes back signed in.
+   */
+  const [resumePackageId, setResumePackageId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!state.isBootstrapped && !state.isLoading && !state.lastError) {
@@ -367,9 +374,11 @@ export function SdkworkTeamSubscriptionSurface() {
    */
   const startCheckout = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
     if (signedIn === false) {
+      setResumePackageId(request.packageId);
       onLoginRequired();
       return;
     }
+    setResumePackageId(undefined);
     const payment = await port.startCheckout({
       action: request.mode === "expand" ? "add_seats" : "purchase",
       packageId: request.packageId,
@@ -473,6 +482,7 @@ export function SdkworkTeamSubscriptionSurface() {
             initialSeats={0}
             mode="subscribe"
             onBuy={startCheckout}
+            {...(resumePackageId === undefined ? {} : { restorePackageId: resumePackageId })}
           />
         </div>
       ) : null}
@@ -668,6 +678,7 @@ export function SdkworkTeamSubscriptionSurface() {
                 initialSeats={0}
                 mode="subscribe"
                 onBuy={startCheckout}
+                {...(resumePackageId === undefined ? {} : { restorePackageId: resumePackageId })}
               />
               {isUnbound && organizationChoices.length > 0 ? (
                 <SdkworkTeamOrganizationBindPanel

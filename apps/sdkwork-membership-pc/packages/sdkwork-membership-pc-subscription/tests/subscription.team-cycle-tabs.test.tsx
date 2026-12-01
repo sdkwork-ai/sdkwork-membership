@@ -137,6 +137,7 @@ function createPort(groups: readonly SdkworkTeamPackageGroup[]): SdkworkTeamSubs
 function renderCards(
   port: SdkworkTeamSubscriptionPort,
   onBuy = vi.fn<(request: SdkworkTeamBuyRequest) => Promise<void>>(async () => undefined),
+  restorePackageId?: string,
 ) {
   render(
     <SdkworkThemeProvider defaultTheme="light">
@@ -149,7 +150,12 @@ function renderCards(
           translate: (key: string, defaultValue?: string) => defaultValue ?? key,
         }}
       >
-        <SdkworkTeamPlanCards initialSeats={0} mode="subscribe" onBuy={onBuy} />
+        <SdkworkTeamPlanCards
+          initialSeats={0}
+          mode="subscribe"
+          onBuy={onBuy}
+          {...(restorePackageId === undefined ? {} : { restorePackageId })}
+        />
       </SdkworkTeamSurfaceProvider>
     </SdkworkThemeProvider>,
   );
@@ -236,6 +242,22 @@ describe("team plan cards four billing options", () => {
     });
   });
 
+  it("opens on the cycle of the package a guest meant to buy", async () => {
+    // A guest picks "single month" and signs in to pay. The surface unmounts
+    // across the handoff and comes back with the package the guest chose, so
+    // the cards must open on that package's cycle instead of the first tab.
+    renderCards(createPort(TEAM_GROUPS), undefined, "620");
+
+    await waitFor(() => {
+      expect(screen.getAllByText("¥327").length).toBeGreaterThan(0);
+    });
+    const active = screen
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("aria-pressed") === "true");
+    expect(active).toHaveLength(1);
+    expect(active[0]?.getAttribute("data-team-cycle-tab")).toBe("604");
+    expect(screen.getAllByText("¥109").length).toBeGreaterThan(0);
+  });
   it("names the points period on every billing cycle", async () => {
     renderCards(createPort(TEAM_GROUPS));
 

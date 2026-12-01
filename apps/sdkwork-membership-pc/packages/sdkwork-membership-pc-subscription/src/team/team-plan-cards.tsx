@@ -63,6 +63,15 @@ export interface SdkworkTeamPlanCardsProps {
   onBuy: (request: SdkworkTeamBuyRequest) => Promise<void>;
   /** Collapses the expand section without buying. */
   onCancel?: () => void;
+  /**
+   * Billing cycle the surface should open on.
+   *
+   * The cards forget the chosen cycle and seat counts when they unmount, and
+   * the team surface unmounts across a sign-in handoff. A host that sent a
+   * guest to sign in mid-purchase restores the choice by passing the package
+   * the guest was about to buy; the cards then open on that package's cycle.
+   */
+  restorePackageId?: string;
 }
 
 /** Fallback tab label per billing cycle when the catalog serves no groups. */
@@ -126,6 +135,7 @@ export function SdkworkTeamPlanCards({
   mode,
   onBuy,
   onCancel,
+  restorePackageId,
 }: SdkworkTeamPlanCardsProps) {
   const { port } = useSdkworkTeamSurfaceRuntime();
   // A guest can price a plan and pick its seat count; the purchase itself needs
@@ -184,6 +194,10 @@ export function SdkworkTeamPlanCards({
     (cycle) => copy(CYCLE_COPY[cycle].key, CYCLE_COPY[cycle].fallback),
   );
   const activeOption = cycleOptions.find((option) => option.key === activeCycleKey)
+    ?? cycleOptions.find((option) => (
+      restorePackageId !== undefined
+      && option.packages.some((pkg) => pkg.id === restorePackageId)
+    ))
     ?? cycleOptions[0]
     ?? null;
 
