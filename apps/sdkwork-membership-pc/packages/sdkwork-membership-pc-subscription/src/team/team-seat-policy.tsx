@@ -262,7 +262,10 @@ export function SdkworkTeamSeatPolicyPanel({
         button fills exactly the free seats from the active roster.
       */}
       {overview.seatsAvailable > 0 ? (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10">
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10"
+          data-team-seat-allocate
+        >
           <p className="min-w-0 text-xs leading-5 text-slate-600 dark:text-slate-300">
             {formatSdkworkTeamCopy(
               copy(
@@ -273,6 +276,7 @@ export function SdkworkTeamSeatPolicyPanel({
             )}
           </p>
           <Button
+            data-team-seat-allocate-action
             disabled={isSaving || isAllocating}
             loading={isAllocating}
             onClick={handleAllocate}

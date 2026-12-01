@@ -296,6 +296,93 @@ describe("shared subscription catalog team capability", () => {
     expect(view.container.querySelector('[data-seat-state="unassigned"]')).not.toBeNull();
   });
 
+  // The auto-assign switch only records an intent. Without this action an
+  // organization that bought seats and left the switch on keeps showing them as
+  // available forever, so the surface must offer to fill them and must actually
+  // call the port when asked.
+  it("fills the free seats of an owner's subscription through the port", async () => {
+    const { port } = createFakePort({
+      overview: {
+        autoAssignSeat: true,
+        expiresAt: "2026-12-31T00:00:00Z",
+        hasSubscription: true,
+        organizationId: "org-1",
+        planName: "Team Pro",
+        seatPolicy: "strict",
+        seatsAvailable: 2,
+        seatsPurchased: 3,
+        seatsUsed: 1,
+      },
+      roster: {
+        hasMore: false,
+        items: [
+          { displayName: "Ada", membershipId: "m-1", membershipKind: "owner", userId: "u-1" },
+        ],
+        page: 1,
+        pageSize: 10,
+        total: 1,
+      },
+      seatAssignments: [{ assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" }],
+    });
+    const view = renderPage({ port });
+
+    fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+
+    await waitFor(() => {
+      expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
+      expect(view.container.querySelector("[data-team-seat-policy]")).not.toBeNull();
+    });    // A subscription with unassigned purchased seats offers the fill action.
+    await waitFor(() => {
+      expect(view.container.querySelector("[data-team-seat-allocate]")).not.toBeNull();
+    });
+    const fillButton = view.container.querySelector<HTMLButtonElement>(
+      "[data-team-seat-allocate-action]",
+    );
+    expect(fillButton).not.toBeNull();
+    fireEvent.click(fillButton!);
+
+    await waitFor(() => {
+      expect(port.allocateSeats).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("hides the fill-seats action when no purchased seat is free", async () => {
+    const { port } = createFakePort({
+      overview: {
+        autoAssignSeat: true,
+        expiresAt: "2026-12-31T00:00:00Z",
+        hasSubscription: true,
+        organizationId: "org-1",
+        planName: "Team Pro",
+        seatPolicy: "strict",
+        // Fully licensed: nothing to fill, so no action is offered.
+        seatsAvailable: 0,
+        seatsPurchased: 2,
+        seatsUsed: 2,
+      },
+      roster: {
+        hasMore: false,
+        items: [
+          { displayName: "Ada", membershipId: "m-1", membershipKind: "owner", userId: "u-1" },
+        ],
+        page: 1,
+        pageSize: 10,
+        total: 1,
+      },
+      seatAssignments: [
+        { assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" },
+      ],
+    });
+    const view = renderPage({ port });
+
+    fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+
+    await waitFor(() => {
+      expect(view.container.querySelector("[data-team-seat-policy]")).not.toBeNull();
+    });
+    expect(view.container.querySelector("[data-team-seat-allocate]")).toBeNull();
+  });
+
   it("hides seat management from a plain organization member", async () => {
     const { port } = createFakePort({
       overview: {
