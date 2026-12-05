@@ -64,6 +64,11 @@ export {
   type SdkworkTeamOrganizationSelectorProps,
 } from "./team-organization-selector";
 export {
+  SdkworkTeamCheckoutOrganizationModal,
+  type SdkworkTeamCheckoutOrganizationDecision,
+  type SdkworkTeamCheckoutOrganizationModalProps,
+} from "./team-checkout-organization-modal";
+export {
   SdkworkTeamPlanCards,
   type SdkworkTeamBuyRequest,
   type SdkworkTeamPlanCardsProps,

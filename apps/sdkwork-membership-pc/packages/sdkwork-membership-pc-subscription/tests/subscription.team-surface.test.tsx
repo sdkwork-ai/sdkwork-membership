@@ -80,6 +80,8 @@ interface FakePortOptions {
   switchError?: SdkworkTeamSubscriptionError;
   /** Runs after a switch is accepted, so the fake backend can change scope. */
   onSwitched?: (organizationId: string) => void;
+  /** Opens the host enterprise certification flow; omitted means unwired. */
+  startEnterpriseCertification?: () => void;
   owner?: boolean;
   roster?: SdkworkTeamRosterPage;
   seatAssignments?: SdkworkTeamSeatAssignment[];
@@ -121,12 +123,17 @@ function createFakePort(options: FakePortOptions) {
       }
       return options.overview;
     }),
-    listOwnMemberships: vi.fn(async () => options.memberships ?? [{
-      isPrimary: true,
-      organizationId: options.overview.organizationId,
-      role: options.owner === false ? "member" as const : "owner" as const,
-      status: "active",
-    }]),
+    // `memberships` is the authoritative organization list when supplied; the
+    // default derives exactly one from the overview so a single-organization
+    // case does not have to restate it.
+    listOwnMemberships: vi.fn(async () => (options.memberships !== undefined
+      ? options.memberships
+      : [{
+        isPrimary: true,
+        organizationId: options.overview.organizationId,
+        role: options.owner === false ? "member" as const : "owner" as const,
+        status: "active",
+      }])),
     listPackages: vi.fn(async () => [TEAM_PACKAGE]),
     listPackageGroups: vi.fn(async () => []),
     listRosterPage: vi.fn(async () => options.roster ?? {
@@ -144,6 +151,9 @@ function createFakePort(options: FakePortOptions) {
     allocateSeats: vi.fn(async () => []),
     revokeSeat: vi.fn(async () => undefined),
     startCheckout,
+    ...(options.startEnterpriseCertification === undefined
+      ? {}
+      : { startEnterpriseCertification: options.startEnterpriseCertification }),
     switchOrganization,
     updateSeatPolicy: vi.fn(async () => options.overview),
   };
@@ -407,7 +417,7 @@ describe("shared subscription catalog team capability", () => {
     expect(view.container.querySelector("[data-team-seat-policy]")).toBeNull();
   });
 
-  it("offers the account's team organizations when the session is platform-scoped", async () => {
+  it("resolves a platform-scoped session's organization at purchase time", async () => {
     const memberships: SdkworkTeamOwnMembership[] = [
       { isPrimary: true, organizationId: "0", status: "active" },
       { isPrimary: false, organizationId: TEAM_ORGANIZATION_ID, role: "owner", status: "active" },
@@ -425,31 +435,36 @@ describe("shared subscription catalog team capability", () => {
         options.overview = { ...personalOverview, organizationId: TEAM_ORGANIZATION_ID };
       },
     };
-    const { port, switchOrganization } = createFakePort(options);
+    const { port, switchOrganization, startCheckout } = createFakePort(options);
     const view = renderPage({ port });
 
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
+    // The platform-scoped page keeps selling: plans render under the scope notice
+    // and no organization list is shown up front.
     await waitFor(() => {
-      expect(view.container.querySelector("[data-team-organization-selector]")).not.toBeNull();
+      expect(view.container.querySelector('[data-team-plan-error="organization_scope_required"]'))
+        .not.toBeNull();
     });
-    // The platform organization ("0") is never offered as a team target.
-    expect(view.container.querySelector('[data-team-organization-option="0"]')).toBeNull();
-    const option = view.container.querySelector(
-      `[data-team-organization-option="${TEAM_ORGANIZATION_ID}"]`,
-    );
-    expect(option).not.toBeNull();
-    expect(option?.getAttribute("aria-pressed")).toBe("false");
-    expect(await screen.findByText("Acme Team")).toBeInTheDocument();
+      expect(view.container.querySelectorAll("[data-team-organization-option]")).toHaveLength(0);
 
-    fireEvent.click(option as HTMLElement);
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    
 
+
+    // Exactly one organization means no question is asked: the session is
+    // re-scoped and the order is created by the purchase itself.
     await waitFor(() => {
       expect(switchOrganization).toHaveBeenCalledWith(TEAM_ORGANIZATION_ID);
     });
+    expect(view.container.querySelector("[data-team-organization-confirmation]")).toBeNull();
+    // The platform organization ("0") is never offered as a billing target.
+    expect(
+      view.container.querySelector('[data-team-organization-option="0"]'),
+    ).toBeNull();
   });
 
-  it("says plainly when the account belongs to no team organization", async () => {
+  it("keeps selling to an account that belongs to no team organization", async () => {
     const { port } = createFakePort({
       memberships: [{ isPrimary: true, organizationId: "0", status: "active" }],
       overview: personalOverview,
@@ -464,12 +479,14 @@ describe("shared subscription catalog team capability", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
     await waitFor(() => {
-      expect(view.container.querySelector('[data-team-plan-error="organization_scope_required"]'))
-        .not.toBeNull();
+      expect(
+        view.container.querySelector('[data-team-plan-error="organization_scope_required"]'),
+      ).not.toBeNull();
     });
-    expect(view.container.querySelector("[data-team-organization-selector]")).toBeNull();
+    // The old behaviour dead-ended here. Plans stay purchasable, and the purchase
+    // step routes the buyer into enterprise certification instead.
     expect(
-      screen.getByText("当前账号不属于任何团队组织，因此无法购买或管理团队坐席。"),
+      screen.getByText("当前账号不属于任何团队组织，完成企业认证后即可购买。"),
     ).toBeInTheDocument();
   });
 
@@ -492,13 +509,15 @@ describe("shared subscription catalog team capability", () => {
     expect(view.container.querySelector("[data-team-organization-bind]")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    // The purchase no longer creates an organization-less order: it asks the
+    // buyer to certify a company first, because an organization-billed
+    // subscription needs an organization to bill.
     await waitFor(() => {
-      expect(startCheckout).toHaveBeenCalledWith({
-        action: "purchase",
-        packageId: "42",
-        seats: 5,
-      });
+      expect(
+        view.container.querySelector("[data-team-organization-confirmation]"),
+      ).not.toBeNull();
     });
+    expect(startCheckout).not.toHaveBeenCalled();
   });
 
   it("renders the organization bind step for a paid-but-unbound team subscription", async () => {
@@ -612,24 +631,205 @@ describe("shared subscription catalog team capability", () => {
     const view = renderPage({ port }, onLoginRequired);
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
-    let option: Element | null = null;
-    await waitFor(() => {
-      option = view.container.querySelector(
-        `[data-team-organization-option="${TEAM_ORGANIZATION_ID}"]`,
-      );
-      expect(option).not.toBeNull();
-    });
-    fireEvent.click(option as unknown as HTMLElement);
+    // Exactly one organization, so the purchase re-scopes the session itself;
+    // the platform cannot switch without a fresh sign-in, and that surfaces
+    // through the checkout confirmation step.
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
 
     await waitFor(() => {
       expect(switchOrganization).toHaveBeenCalledWith(TEAM_ORGANIZATION_ID);
     });
+    // The step keeps the buyer in place and offers the sign-in it needs.
     await waitFor(() => {
-      expect(view.container.querySelector(
-        '[data-team-organization-switch-error="organization_sign_in_required"]',
-      )).not.toBeNull();
+      expect(
+        view.container.querySelector("[data-team-organization-confirmation]"),
+      ).not.toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: /登录/u }));
     expect(onLoginRequired).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * Billing organization is decided at purchase time, in three states:
+   * one organization goes straight to payment, several ask once, and none routes
+   * into enterprise certification. These cases pin the state each buyer sees, so
+   * the page can never regress into a permanent organization switcher.
+   */
+  describe("billing organization at purchase time", () => {
+    it("pays immediately when the account belongs to exactly one organization", async () => {
+      const { port, startCheckout } = createFakePort({
+        overview: { ...personalOverview, organizationId: TEAM_ORGANIZATION_ID },
+        memberships: [
+          {
+            isPrimary: true,
+            organizationId: TEAM_ORGANIZATION_ID,
+            role: "owner",
+            status: "active",
+          },
+        ],
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+
+      // No question is asked: the order is created and payment opens.
+      await waitFor(() => {
+        expect(startCheckout).toHaveBeenCalledTimes(1);
+      });
+      expect(view.container.querySelector("[data-team-organization-confirmation]")).toBeNull();
+      await waitFor(() => {
+        expect(openedCheckoutPlanId(view)).toBe("order-9");
+      });
+    });
+
+    it("asks which organization pays when the account belongs to several", async () => {
+      const { port, startCheckout } = createFakePort({
+        overview: { ...personalOverview, organizationId: "org-current" },
+        memberships: [
+          { isPrimary: true, organizationId: "org-current", role: "owner", status: "active" },
+          { isPrimary: false, organizationId: "org-second", role: "admin", status: "active" },
+        ],
+      });
+      const onSwitched: string[] = [];
+      port.switchOrganization = vi.fn(async (organizationId: string) => {
+        onSwitched.push(organizationId);
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+
+      const modal = await waitFor(() => {
+        const found = view.container.querySelector("[data-team-organization-confirmation]");
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      });
+      // Nothing is billed before the buyer answers.
+      expect(startCheckout).not.toHaveBeenCalled();
+      expect(modal.getAttribute("data-team-organization-count")).toBe("2");
+
+      // The current session organization is preselected, so one tap confirms.
+      expect(
+        modal.querySelector('[data-team-organization-selected="true"]'),
+      ).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /去支付/u }));
+
+      await waitFor(() => {
+        expect(startCheckout).toHaveBeenCalledTimes(1);
+      });
+      expect(onSwitched).toEqual([]);
+      await waitFor(() => {
+        expect(openedCheckoutPlanId(view)).toBe("order-9");
+      });
+    });
+
+    it("switches the session before billing a different organization", async () => {
+      const { port, startCheckout } = createFakePort({
+        overview: { ...personalOverview, organizationId: "org-current" },
+        memberships: [
+          { isPrimary: true, organizationId: "org-current", role: "owner", status: "active" },
+          { isPrimary: false, organizationId: "org-second", role: "owner", status: "active" },
+        ],
+      });
+      const switched: string[] = [];
+      port.switchOrganization = vi.fn(async (organizationId: string) => {
+        switched.push(organizationId);
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+
+      const modal = await waitFor(() => {
+        const found = view.container.querySelector("[data-team-organization-confirmation]");
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      });
+      const second = modal.querySelector(
+        `button[data-team-organization-option="org-second"]`,
+      );
+      expect(second).not.toBeNull();
+      fireEvent.click(second as HTMLElement);
+
+      await waitFor(() => {
+        expect(startCheckout).toHaveBeenCalledTimes(1);
+      });
+      // The session is re-scoped before the order is created, never after.
+      expect(switched).toEqual(["org-second"]);
+    });
+
+    it("routes a buyer with no organization into enterprise certification", async () => {
+      const startEnterpriseCertification = vi.fn();
+      const { port, startCheckout } = createFakePort({
+        overview: { ...personalOverview, organizationId: "org-1" },
+        memberships: [],
+        startEnterpriseCertification,
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+
+      const certification = await screen.findByRole("button", { name: /立即完成企业认证/u });
+      expect(startCheckout).not.toHaveBeenCalled();
+
+      fireEvent.click(certification);
+      expect(startEnterpriseCertification).toHaveBeenCalledTimes(1);
+      expect(startCheckout).not.toHaveBeenCalled();
+      // The purchase modal closed: certification takes over the flow.
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-organization-confirmation]")).toBeNull();
+      });
+    });
+
+    it("cancelling the confirmation buys nothing", async () => {
+      const { port, startCheckout } = createFakePort({
+        overview: { ...personalOverview, organizationId: "org-current" },
+        memberships: [
+          { isPrimary: true, organizationId: "org-current", role: "owner", status: "active" },
+          { isPrimary: false, organizationId: "org-second", role: "owner", status: "active" },
+        ],
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      await screen.findByRole("button", { name: /取消/u });
+      fireEvent.click(screen.getByRole("button", { name: /取消/u }));
+
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-organization-confirmation]")).toBeNull();
+      });
+      expect(startCheckout).not.toHaveBeenCalled();
+    });
+
+    it("renders no page-level organization switcher for a multi-organization buyer", async () => {
+      const { port } = createFakePort({
+        overview: {
+          autoAssignSeat: true,
+          hasSubscription: true,
+          organizationId: "org-current",
+          seatPolicy: "strict",
+          seatsAvailable: 0,
+          seatsPurchased: 3,
+          seatsUsed: 0,
+        },
+        memberships: [
+          { isPrimary: true, organizationId: "org-current", role: "owner", status: "active" },
+          { isPrimary: false, organizationId: "org-second", role: "owner", status: "active" },
+        ],
+      });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
+      });
+      // eslint-disable-next-line no-console
+      // [data-team-organization-selector] also matches the bind step and the
+      // switch-error notice, so assert on the selector's own option rows instead.
+      expect(view.container.querySelectorAll("[data-team-organization-option]")).toHaveLength(0);
+    });
   });
 });

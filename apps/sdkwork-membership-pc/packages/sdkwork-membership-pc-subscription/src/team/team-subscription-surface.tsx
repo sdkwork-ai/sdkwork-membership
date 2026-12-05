@@ -7,6 +7,10 @@ import type {
   SdkworkSubscriptionCatalogCheckoutPlan,
 } from "../subscription-catalog-host";
 import type { SdkworkSubscriptionPurchaseResult } from "../subscription-service";
+import {
+  SdkworkTeamCheckoutOrganizationModal,
+  type SdkworkTeamCheckoutOrganizationDecision,
+} from "./team-checkout-organization-modal";
 import { SdkworkTeamOrganizationBindPanel } from "./team-organization-bind-panel";
 import { SdkworkTeamOrganizationSelector } from "./team-organization-selector";
 import { SdkworkTeamPlanCards, type SdkworkTeamBuyRequest } from "./team-plan-cards";
@@ -78,6 +82,21 @@ interface PendingTeamCheckout {
   mode: SdkworkTeamBuyRequest["mode"];
   payment: SdkworkTeamCheckoutPayment;
   plan: SdkworkSubscriptionCatalogCheckoutPlan;
+}
+
+/**
+ * A purchase the buyer started, held until the billing organization is known.
+ *
+ * The organization is a property of the order, not of the page: the plan cards
+ * are the same for everyone, and the buyer is asked who pays only at the moment
+ * the order would be created. That keeps the pricing surface identical for a
+ * personal and an organizational buyer, and it means the answer is committed
+ * together with the order instead of drifting from a session-level switch.
+ */
+interface PendingOrganizationConfirmation {
+  readonly request: SdkworkTeamBuyRequest;
+  /** Set when the step is also asking the buyer to finish paying for an order. */
+  readonly resumeOrganizationId?: string;
 }
 
 function useTeamPlanController() {
@@ -223,6 +242,18 @@ export function SdkworkTeamSubscriptionSurface() {
   const [isBinding, setIsBinding] = useState(false);
   const [bindErrorReason, setBindErrorReason] = useState<SdkworkTeamErrorReason | null>(null);
   /**
+   * The purchase waiting for a billing organization.
+   *
+   * Never set for a buyer with exactly one organization: that path goes straight
+   * to payment, because a one-option dialog is a question nobody needs to
+   * answer.
+   */
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<PendingOrganizationConfirmation | null>(null);
+  const [confirmationBusy, setConfirmationBusy] = useState(false);
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
+  const [confirmationRequiresSignIn, setConfirmationRequiresSignIn] = useState(false);
+  /**
    * Package a guest was about to buy when the sign-in handoff took them away.
    *
    * A page-owned value, so it outlives the sign-in round trip; the plan cards
@@ -363,22 +394,13 @@ export function SdkworkTeamSubscriptionSurface() {
   }, [bootstrap, copy, isBinding, onNotify, port]);
 
   /**
-   * Starts the order-owned checkout for a seat purchase and hands the created
-   * payment to the host dialog. The card keeps its own pending/error state by
-   * awaiting this promise.
+   * Creates the order once the billing organization is settled.
    *
-   * A guest never reaches the order service: the payment needs an owner, so the
-   * request hands off to the host sign-in surface instead, matching the
-   * personal catalog. The card reports success so it does not paint a checkout
-   * error over the handoff.
+   * The session must already run as that organization when this runs: an order
+   * is created against the authenticated principal, and a mismatch would bill the
+   * wrong company.
    */
-  const startCheckout = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
-    if (signedIn === false) {
-      setResumePackageId(request.packageId);
-      onLoginRequired();
-      return;
-    }
-    setResumePackageId(undefined);
+  const createOrder = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
     const payment = await port.startCheckout({
       action: request.mode === "expand" ? "add_seats" : "purchase",
       packageId: request.packageId,
@@ -398,7 +420,162 @@ export function SdkworkTeamSubscriptionSurface() {
         ...(request.originalPriceLabel ? { originalPrice: request.originalPriceLabel } : {}),
       },
     });
-  }, [onLoginRequired, port, signedIn]);
+  }, [port]);
+
+  /**
+   * Switches the session to the chosen organization, then creates the order.
+   *
+   * A platform-scoped session cannot create an organization-billed order until
+   * it is re-scoped, so the switch is part of the transaction, not a side step.
+   */
+  const switchThenCreateOrder = useCallback(
+    async (request: SdkworkTeamBuyRequest, organizationId: string): Promise<void> => {
+      await port.switchOrganization(organizationId);
+      await createOrder(request);
+    },
+    [createOrder, port],
+  );
+
+  /**
+   * Starts a seat purchase, resolving the billing organization first.
+   *
+   * Three states, in industry order:
+   *
+   * 1. **No organization** — an org-billed purchase has no payer. The purchase
+   *    step explains that and offers enterprise certification, which verifies the
+   *    company and creates its organization; the buyer returns to this same
+   *    purchase afterwards.
+   * 2. **Exactly one organization** — there is nothing to choose. The order is
+   *    created immediately against that organization (switching the session when
+   *    it is not the current scope) and payment opens.
+   * 3. **Several organizations** — the confirmation step asks which one pays,
+   *    preselected on the current scope, and creates the order on confirm.
+   *
+   * A guest never reaches the order service: the payment needs an owner, so the
+   * request hands off to the host sign-in surface instead, matching the personal
+   * catalog. The card reports success so it does not paint a checkout error over
+   * the handoff.
+   */
+  const startCheckout = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
+    if (signedIn === false) {
+      setResumePackageId(request.packageId);
+      onLoginRequired();
+      return;
+    }
+    setResumePackageId(undefined);
+    const targets = organizationChoices.filter(
+      (organization) => organization.organizationId.trim().length > 0,
+    );
+
+    if (targets.length === 0) {
+      // State 1: no organization to bill. Ask the buyer to certify a company.
+      setPendingConfirmation({ request });
+      return;
+    }
+    if (targets.length === 1) {
+      // State 2: one organization, no question to ask. Pay immediately.
+      const [only] = targets;
+      if (only === undefined) {
+        setPendingConfirmation({ request });
+        return;
+      }
+      setConfirmationBusy(true);
+      try {
+        if (only.isCurrent) {
+          await createOrder(request);
+        } else {
+          await switchThenCreateOrder(request, only.organizationId);
+        }
+        setPendingConfirmation(null);
+        setConfirmationError(null);
+      } catch (error) {
+        // Re-scoping or order creation failed. Keep the buyer in the flow with
+        // the reason on screen: for `organization_sign_in_required` that is the
+        // sign-in prompt, which the purchase step renders beside the retry.
+        const normalized = normalizeSdkworkTeamError(error);
+        const failure = resolveTeamPlanErrorCopy(normalized.reason);
+        setPendingConfirmation({ request });
+        setConfirmationError(copy(failure.key, failure.fallback));
+        setConfirmationRequiresSignIn(normalized.reason === "organization_sign_in_required");
+      } finally {
+        setConfirmationBusy(false);
+      }
+      return;
+    }
+    // State 3: several organizations. The buyer picks who pays.
+    setPendingConfirmation({ request });
+  }, [
+    createOrder,
+    onLoginRequired,
+    organizationChoices,
+    signedIn,
+    switchThenCreateOrder,
+  ]);
+
+  /**
+   * Applies the buyer's billing-organization decision and creates the order.
+   *
+   * Cancelling returns the buyer to the plans with nothing bought; confirming
+   * re-scopes the session when needed and then opens payment, exactly like the
+   * single-organization path.
+   */
+  const handleOrganizationDecision = useCallback(
+    (decision: SdkworkTeamCheckoutOrganizationDecision): void => {
+      const pending = pendingConfirmation;
+      if (pending === null || confirmationBusy) {
+        return;
+      }
+      if (decision.kind === "cancel") {
+        setPendingConfirmation(null);
+        setConfirmationError(null);
+        return;
+      }
+      const target = organizationChoices.find(
+        (organization) => organization.organizationId === decision.organizationId,
+      );
+      setConfirmationBusy(true);
+      setConfirmationError(null);
+      const run = target?.isCurrent
+        ? createOrder(pending.request)
+        : switchThenCreateOrder(pending.request, decision.organizationId);
+      void run
+        .then(() => {
+          setPendingConfirmation(null);
+        })
+        .catch((error: unknown) => {
+          const normalized = normalizeSdkworkTeamError(error);
+          const failure = resolveTeamPlanErrorCopy(normalized.reason);
+          setConfirmationError(copy(failure.key, failure.fallback));
+        })
+        .finally(() => {
+          setConfirmationBusy(false);
+        });
+    },
+    [
+      confirmationBusy,
+      copy,
+      createOrder,
+      organizationChoices,
+      pendingConfirmation,
+      switchThenCreateOrder,
+    ],
+  );
+
+  /**
+   * Hands a buyer with no organization to the host's enterprise certification.
+   *
+   * The purchase is remembered so the surface resumes it: after certification the
+   * account owns an organization, and re-opening the plan cards with the chosen
+   * package restores the intent instead of asking the buyer to rebuild it.
+   */
+  const handleStartEnterpriseCertification = useCallback((): void => {
+    const pending = pendingConfirmation;
+    setPendingConfirmation(null);
+    if (pending) {
+      setResumePackageId(pending.request.packageId);
+    }
+    port.startEnterpriseCertification?.();
+  }, [pendingConfirmation, port]);
 
   const closeCheckout = useCallback(() => { setCheckout(null) }, []);
 
@@ -465,6 +642,28 @@ export function SdkworkTeamSubscriptionSurface() {
         plan={checkout?.plan ?? null}
       />
 
+      {pendingConfirmation ? (
+        <SdkworkTeamCheckoutOrganizationModal
+          amountLabel={formatTeamCnyAmount(pendingConfirmation.request.total)}
+          {...(confirmationError === null ? {} : { errorMessage: confirmationError })}
+          isBusy={confirmationBusy}
+          onConfirm={handleOrganizationDecision}
+          {...(port.startEnterpriseCertification === undefined
+            ? { canStartEnterpriseCertification: false }
+            : { onStartEnterpriseCertification: handleStartEnterpriseCertification })}
+          onRetryOrganizations={() => { void bootstrap().catch(() => undefined); }}
+          onSignIn={onLoginRequired}
+          requiresSignIn={confirmationRequiresSignIn}
+          organizations={organizationChoices}
+          planSummary={`${pendingConfirmation.request.packageName} · ${copy(
+            "token_plan.team.confirm_seats",
+            "{{seats}} 个坐席 / {{period}}",
+          )
+            .replace("{{seats}}", String(pendingConfirmation.request.seats))
+            .replace("{{period}}", pendingConfirmation.request.periodLabel)}`}
+        />
+      ) : null}
+
       {state.isLoading && !overview ? (
         <LoadingBlock label={copy("token_plan.team.loading", "正在加载团队订阅…")} />
       ) : null}
@@ -512,23 +711,28 @@ export function SdkworkTeamSubscriptionSurface() {
                   )}
                 </span>
               </StatusNotice>
-              {organizationChoices.length > 0 ? (
-                <div className="mt-4">
-                  <SdkworkTeamOrganizationSelector
-                    isSwitching={isSwitching}
-                    onSelect={handleSwitchOrganization}
-                    organizations={organizationChoices}
-                  />
-                  {switchErrorNotice}
-                </div>
-              ) : (
-                <p className="mt-3 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                  {copy(
-                    "token_plan.team.organization_none",
-                    "当前账号不属于任何团队组织，因此无法购买或管理团队坐席。",
-                  )}
-                </p>
-              )}
+              {/*
+                A scope error is not a dead end. Plans stay purchasable: the
+                purchase step resolves the organization, and an account with none
+                is routed into enterprise certification instead of being told it
+                cannot buy.
+              */}
+              <div className="mt-4 space-y-4">
+                <SdkworkTeamPlanCards
+                  initialSeats={0}
+                  mode="subscribe"
+                  onBuy={startCheckout}
+                  {...(resumePackageId === undefined ? {} : { restorePackageId: resumePackageId })}
+                />
+                {organizationChoices.length === 0 ? (
+                  <p className="text-sm leading-6 text-slate-500 dark:text-slate-400">
+                    {copy(
+                      "token_plan.team.organization_none",
+                      "当前账号不属于任何团队组织，完成企业认证后即可购买。",
+                    )}
+                  </p>
+                ) : null}
+              </div>
             </>
           ) : (
             <StatusNotice
@@ -556,17 +760,16 @@ export function SdkworkTeamSubscriptionSurface() {
 
       {overview && composition ? (
         <>
-          {organizationChoices.some((organization) => !organization.isCurrent) ? (
-            <div className="mb-5">
-              <SdkworkTeamOrganizationSelector
-                isSwitching={isSwitching}
-                onSelect={handleSwitchOrganization}
-                organizations={organizationChoices}
-              />
-              {switchErrorNotice}
-            </div>
-          ) : null}
+          {/*
+            No page-level organization list.
 
+            The organization a purchase is billed to is decided in the purchase
+            step, so the page never asks the buyer to pick a scope before they
+            know what they are buying. The header states the organization the
+            current session manages (which is what the seat directory below
+            operates on), and the purchase step asks again — precisely, and only
+            when more than one organization actually exists.
+          */}
           <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">

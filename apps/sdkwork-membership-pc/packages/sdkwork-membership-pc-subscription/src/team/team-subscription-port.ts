@@ -313,6 +313,19 @@ export interface SdkworkTeamSubscriptionPort {
    * session.
    */
   switchOrganization(organizationId: string): Promise<void>;
+  /**
+   * Starts the host's enterprise (company) certification flow.
+   *
+   * Org-billed purchases need an organization, and an organization needs a
+   * certified company. When an account belongs to none, the purchase step offers
+   * this instead of a disabled buy button: the flow verifies the company, creates
+   * (or joins) its organization, and returns the buyer to the purchase.
+   *
+   * Optional, because a host that has not wired enterprise certification must
+   * still render the team surface; the purchase step then explains the
+   * requirement without offering a path it cannot complete.
+   */
+  startEnterpriseCertification?(): void;
 }
 
 /**
