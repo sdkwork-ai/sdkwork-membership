@@ -25,8 +25,9 @@ use sdkwork_membership_repository_sqlx::shared::{
 use sdkwork_membership_repository_sqlx::{
     admin_membership_catalog_meta, default_billing_cycle_for_duration,
     is_valid_membership_audience, is_valid_membership_billing_cycle, is_valid_membership_category,
-    is_valid_membership_purchase_model, AdminMembershipPackageGroupMutation,
-    AdminMembershipPackageMutation, AdminMembershipPlanMutation, AdminMembershipStore,
+    is_valid_membership_purchase_model, is_valid_membership_qualification_type,
+    AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
+    AdminMembershipPlanMutation, AdminMembershipQualificationItem, AdminMembershipStore,
     AdminMembershipSubject, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
     is_valid_membership_seat_policy, AdminAssignTeamSeatCommand, AdminReconcileTeamSeatsCommand,
     AdminReleaseTeamSeatCommand, AdminUpdateTeamSeatPolicyCommand,
@@ -122,6 +123,19 @@ struct AdminMembershipPlanMutationRequest {
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
     rank: Option<i64>,
     benefits: Option<Vec<AdminMembershipBenefitMutationRequest>>,
+    qualifications: Option<Vec<AdminMembershipQualificationMutationRequest>>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    gift_quota: Option<i64>,
+    status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminMembershipQualificationMutationRequest {
+    code: Option<String>,
+    name: Option<String>,
+    qualification_type: Option<String>,
+    description: Option<String>,
     status: Option<String>,
 }
 
@@ -1166,6 +1180,13 @@ fn normalize_plan_mutation(
 ) -> Result<AdminMembershipPlanMutation, ApiProblem> {
     let code = normalize_code(request.code.as_deref(), "membership plan code")?;
     let benefits = normalize_plan_benefits(request.benefits)?;
+    let qualifications = normalize_plan_qualifications(request.qualifications)?;
+    let gift_quota = request.gift_quota.unwrap_or(0);
+    if gift_quota < 0 {
+        return Err(ApiProblem::bad_request(
+            "membership plan giftQuota must be a non-negative integer",
+        ));
+    }
     Ok(AdminMembershipPlanMutation {
         category: normalize_membership_category(
             request.category.as_deref(),
@@ -1182,6 +1203,8 @@ fn normalize_plan_mutation(
         )?,
         rank: request.rank.unwrap_or_else(|| rank_from_plan_code(&code)),
         benefits,
+        qualifications,
+        gift_quota_amount: gift_quota,
         status: normalize_status(request.status.as_deref())?,
         code,
     })
@@ -1245,6 +1268,61 @@ fn normalize_plan_benefits(
     }
 
     Ok(Some(benefits))
+}
+
+fn normalize_plan_qualifications(
+    request: Option<Vec<AdminMembershipQualificationMutationRequest>>,
+) -> Result<Option<Vec<AdminMembershipQualificationItem>>, ApiProblem> {
+    let Some(items) = request else {
+        return Ok(None);
+    };
+
+    let mut qualifications = Vec::with_capacity(items.len());
+    for item in items {
+        let code = normalize_code(item.code.as_deref(), "membership qualification code")?;
+        let name = normalize_required_text(
+            item.name.as_deref(),
+            "membership qualification name",
+            MAX_NAME_LEN,
+        )?;
+        let qualification_type = item
+            .qualification_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("membership")
+            .to_ascii_lowercase();
+        if !is_valid_membership_qualification_type(&qualification_type) {
+            return Err(ApiProblem::bad_request(
+                "membership qualification type must be investor, enterprise, membership, or service",
+            ));
+        }
+        let status = item
+            .status
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("active")
+            .to_ascii_lowercase();
+        if !matches!(status.as_str(), "active" | "inactive") {
+            return Err(ApiProblem::bad_request(
+                "membership qualification status must be active or inactive",
+            ));
+        }
+        qualifications.push(AdminMembershipQualificationItem {
+            code,
+            name,
+            qualification_type,
+            description: normalize_optional_bounded_text(
+                item.description.as_deref(),
+                "membership qualification description",
+                512,
+            )?,
+            status,
+        });
+    }
+
+    Ok(Some(qualifications))
 }
 
 fn normalize_package_mutation(
@@ -1471,7 +1549,7 @@ fn normalize_membership_category(
         Ok(normalized)
     } else {
         Err(ApiProblem::bad_request(format!(
-            "{field_name} must be token or community"
+            "{field_name} must be token, community, or investment"
         )))
     }
 }
@@ -1484,8 +1562,8 @@ fn normalize_optional_category_filter(value: Option<String>) -> Result<Option<St
     }
 }
 
-/// Normalizes a catalog audience (`personal` | `team`), defaulting to
-/// `personal` so existing clients that never sent the field keep working.
+/// Normalizes a catalog audience (`personal` | `team` | `angel`), defaulting
+/// to `personal` so existing clients that never sent the field keep working.
 fn normalize_membership_audience(
     value: Option<&str>,
     field_name: &str,
@@ -1495,7 +1573,7 @@ fn normalize_membership_audience(
         Ok(normalized)
     } else {
         Err(ApiProblem::bad_request(format!(
-            "{field_name} must be personal or team"
+            "{field_name} must be personal, team, or angel"
         )))
     }
 }

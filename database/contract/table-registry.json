@@ -27,6 +27,24 @@
       "lifecycle_status": "active"
     },
     {
+      "table_name": "membership_qualification_definition",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_plan_qualification",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_qualification_grant",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
       "table_name": "membership_package_group",
       "owner": "sdkwork-membership",
       "compliance_level": "L2",

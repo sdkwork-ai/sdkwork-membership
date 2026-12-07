@@ -1,3 +1,4 @@
+import type { AdminMembershipQualificationItem } from './admin-membership-qualification-item';
 import type { MembershipAudience } from './membership-audience';
 import type { MembershipBenefitItem } from './membership-benefit-item';
 import type { MembershipCategory } from './membership-category';
@@ -8,6 +9,10 @@ export interface AdminMembershipPlanItem {
   name: string;
   rank: string;
   benefits: MembershipBenefitItem[];
+  /** Qualifications this plan grants to the buying subject (for example the angel-investor qualification or enterprise organization capabilities). */
+  qualifications: AdminMembershipQualificationItem[];
+  /** Platform AI quota gifted with a purchase. `0` means no gift, which is the default for angel plans: buying the plan only buys the investor qualification. */
+  giftQuota: string;
   status: 'active' | 'inactive' | 'disabled';
   createdAt?: string;
   updatedAt?: string;

@@ -9,5 +9,6 @@ export interface AdminMembershipCatalogMeta {
   packageGroupStatuses: string[];
   billingCycles: string[];
   benefitTypes: string[];
+  qualificationTypes: string[];
   subscriptionStatuses: string[];
 }

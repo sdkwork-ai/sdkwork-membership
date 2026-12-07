@@ -212,7 +212,7 @@ fn resolve_catalog_audience(audience: Option<String>) -> Result<String, ApiProbl
                 Ok(normalized)
             } else {
                 Err(
-                    ApiProblem::bad_request("membership audience must be personal or team")
+                    ApiProblem::bad_request("membership audience must be personal, team, or angel")
                         .with_reason("invalid_audience"),
                 )
             }

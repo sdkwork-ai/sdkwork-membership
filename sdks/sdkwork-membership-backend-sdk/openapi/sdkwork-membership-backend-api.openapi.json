@@ -3168,6 +3168,8 @@
           "name",
           "rank",
           "benefits",
+          "qualifications",
+          "giftQuota",
           "status",
           "audience",
           "packageCount",
@@ -3194,6 +3196,20 @@
             "items": {
               "$ref": "#/components/schemas/MembershipBenefitItem"
             }
+          },
+          "qualifications": {
+            "type": "array",
+            "description": "Qualifications this plan grants to the buying subject (for example the angel-investor qualification or enterprise organization capabilities).",
+            "items": {
+              "$ref": "#/components/schemas/AdminMembershipQualificationItem"
+            }
+          },
+          "giftQuota": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Platform AI quota gifted with a purchase. `0` means no gift, which is the default for angel plans: buying the plan only buys the investor qualification."
           },
           "status": {
             "type": "string",
@@ -3502,6 +3518,23 @@
           },
           "audience": {
             "$ref": "#/components/schemas/MembershipAudience"
+          },
+          "qualifications": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Full replacement set of plan qualifications. Omit to keep the current set; send an empty array to clear it.",
+            "items": {
+              "$ref": "#/components/schemas/AdminMembershipQualificationItem"
+            }
+          },
+          "giftQuota": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Gifted platform AI quota; non-negative, `0` means no gift."
           }
         }
       },
@@ -3932,9 +3965,10 @@
         "type": "string",
         "enum": [
           "token",
-          "community"
+          "community",
+          "investment"
         ],
-        "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans. The vocabulary is extensible via migration."
+        "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans; `investment` covers angel-investor qualification plans. The vocabulary is extensible via migration."
       },
       "AdminMembershipCatalogMeta": {
         "type": "object",
@@ -3946,6 +3980,7 @@
           "packageGroupStatuses",
           "billingCycles",
           "benefitTypes",
+          "qualificationTypes",
           "subscriptionStatuses",
           "audiences"
         ],
@@ -3987,6 +4022,12 @@
             }
           },
           "benefitTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "qualificationTypes": {
             "type": "array",
             "items": {
               "type": "string"
@@ -4167,9 +4208,55 @@
         "type": "string",
         "enum": [
           "personal",
-          "team"
+          "team",
+          "angel"
         ],
-        "description": "Membership catalog audience. `personal` catalog rows serve a single user; `team` rows serve an organization with licensed seats. App catalog reads default to `personal`; admin reads return every audience unless filtered."
+        "description": "Membership catalog audience. `personal` catalog rows serve a single user; `team` rows serve an organization with licensed seats; `angel` rows sell an angel-investor qualification to a single user. App catalog reads default to `personal`; admin reads return every audience unless filtered."
+      },
+      "AdminMembershipQualificationItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "name",
+          "qualificationType",
+          "status"
+        ],
+        "description": "One qualification a plan grants. Qualifications are status/capability grants rather than consumable balances; fulfillment snapshots them into per-subject qualification grants.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Stable qualification code referenced by grants and audit rows."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "qualificationType": {
+            "type": "string",
+            "enum": [
+              "investor",
+              "enterprise",
+              "membership",
+              "service"
+            ],
+            "description": "`investor` carries angel-investor rights; `enterprise` carries organization capabilities; `membership` carries a generic membership status; `service` carries a service entitlement."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "inactive"
+            ]
+          }
+        }
       },
       "AdminTeamSeatItem": {
         "type": "object",

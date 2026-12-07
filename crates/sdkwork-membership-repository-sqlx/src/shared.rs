@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    AppMembershipBenefitItem, AppMembershipPackageGroupItem, AppMembershipPackageItem,
-    AppMembershipPlanItem, AppMembershipPrivilegeUsageResponse,
+    AdminMembershipQualificationItem, AppMembershipBenefitItem, AppMembershipPackageGroupItem,
+    AppMembershipPackageItem, AppMembershipPlanItem, AppMembershipPrivilegeUsageResponse,
     FulfillPaidMembershipPurchaseCommand, SubmitMembershipPurchaseCommand,
 };
 
@@ -175,7 +175,9 @@ pub(crate) fn validate_membership_purchase_action(
     action: &str,
     membership_active: bool,
     current_rank: i64,
+    current_audience: Option<&str>,
     target_plan_rank: i64,
+    target_audience: &str,
 ) -> Result<(), CommerceServiceError> {
     match action.trim().to_ascii_lowercase().as_str() {
         "purchase" => Ok(()),
@@ -183,6 +185,11 @@ pub(crate) fn validate_membership_purchase_action(
             if !membership_active {
                 return Err(CommerceServiceError::validation(
                     "membership renew requires an active membership",
+                ));
+            }
+            if current_audience != Some(target_audience) {
+                return Err(CommerceServiceError::validation(
+                    "membership renew requires an active membership in the same audience",
                 ));
             }
             if target_plan_rank != current_rank {
@@ -198,6 +205,11 @@ pub(crate) fn validate_membership_purchase_action(
                     "membership upgrade requires an active membership",
                 ));
             }
+            if current_audience != Some(target_audience) {
+                return Err(CommerceServiceError::validation(
+                    "membership upgrade requires an active membership in the same audience",
+                ));
+            }
             if target_plan_rank <= current_rank {
                 return Err(CommerceServiceError::validation(
                     "membership upgrade requires a higher plan rank",
@@ -208,6 +220,84 @@ pub(crate) fn validate_membership_purchase_action(
         _ => Err(CommerceServiceError::validation(
             "membership purchase action is invalid",
         )),
+    }
+}
+
+#[cfg(test)]
+mod angel_audience_tests {
+    use super::{
+        normalize_catalog_audience, validate_membership_purchase_action,
+    };
+
+    #[test]
+    fn catalog_audience_keeps_the_three_declared_values() {
+        assert_eq!(normalize_catalog_audience(Some("personal")), "personal");
+        assert_eq!(normalize_catalog_audience(Some("TEAM")), "team");
+        assert_eq!(normalize_catalog_audience(Some(" angel ")), "angel");
+        // Unknown values keep the historical personal fallback instead of
+        // leaking a fourth, undeclared audience.
+        assert_eq!(normalize_catalog_audience(Some("company")), "personal");
+        assert_eq!(normalize_catalog_audience(None), "personal");
+    }
+
+    #[test]
+    fn renew_and_upgrade_stay_inside_one_audience() {
+        // Renewing an angel subscription is valid only against the angel
+        // audience at the same rank.
+        assert!(validate_membership_purchase_action(
+            "renew",
+            true,
+            11,
+            Some("angel"),
+            11,
+            "angel",
+        )
+        .is_ok());
+        assert!(validate_membership_purchase_action(
+            "renew",
+            true,
+            11,
+            Some("personal"),
+            11,
+            "angel",
+        )
+        .is_err());
+        assert!(validate_membership_purchase_action(
+            "upgrade",
+            true,
+            2,
+            Some("personal"),
+            12,
+            "angel",
+        )
+        .is_err());
+        assert!(validate_membership_purchase_action(
+            "upgrade",
+            true,
+            10,
+            Some("angel"),
+            11,
+            "angel",
+        )
+        .is_ok());
+    }
+}
+
+/// Normalizes a catalog audience storage value.
+///
+/// Unknown values historically collapsed into `personal`; keeping that
+/// fallback would silently turn an angel plan into a personal plan in read
+/// models and fulfillment, so only the three declared audiences survive and
+/// everything else is still treated as the historical `personal` default.
+pub(crate) fn normalize_catalog_audience(value: Option<&str>) -> String {
+    match value
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("team") => "team".to_owned(),
+        Some("angel") => "angel".to_owned(),
+        _ => "personal".to_owned(),
     }
 }
 
@@ -282,15 +372,7 @@ pub(crate) fn map_membership_package_record(
     } else {
         rank
     };
-    let audience = match audience
-        .as_deref()
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("team") => "team".to_owned(),
-        _ => "personal".to_owned(),
-    };
+    let audience = normalize_catalog_audience(audience.as_deref());
     let price_unit = match price_unit
         .as_deref()
         .map(str::trim)
@@ -509,15 +591,7 @@ pub(crate) fn build_package_group_from_packages(
     billing_cycle: Option<String>,
     duration_days: i64,
 ) -> AppMembershipPackageGroupItem {
-    let audience = match audience
-        .as_deref()
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("team") => "team".to_owned(),
-        _ => "personal".to_owned(),
-    };
+    let audience = normalize_catalog_audience(audience.as_deref());
     let billing_cycle = billing_cycle
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
@@ -559,11 +633,17 @@ pub(crate) struct StoredMembershipPlan {
     pub id: i64,
     pub storage_id: String,
     pub plan_no: String,
-    /// Catalog audience (`personal` | `team`) of the plan row. Team plans are
-    /// fulfilled as organization subscriptions with licensed seats.
+    /// Catalog audience (`personal` | `team` | `angel`) of the plan row. Team
+    /// plans are fulfilled as organization subscriptions with licensed seats;
+    /// angel plans are fulfilled as user subscriptions that issue an investor
+    /// qualification.
     pub audience: String,
     pub item: AppMembershipPlanItem,
     pub benefits: Vec<AppMembershipBenefitItem>,
+    /// Qualifications this plan grants. Empty for plans that do not grant any.
+    pub qualifications: Vec<AdminMembershipQualificationItem>,
+    /// Gifted platform AI quota attached to the plan; `0` means no gift.
+    pub gift_quota_amount: i64,
     pub rank: i64,
 }
 

@@ -10,10 +10,11 @@ pub use crate::pagination::MembershipListQuery as AppMembershipListQuery;
 /// Membership category vocabulary (wire/storage values).
 ///
 /// The catalog is classified into plan families: `token` (Token Plan
-/// compute-credit plans) and `community` (circle/community membership
-/// plans). Future categories are added here and in the matching database
-/// CHECK constraints via migration.
-pub const MEMBERSHIP_CATEGORIES: [&str; 2] = ["token", "community"];
+/// compute-credit plans), `community` (circle/community membership plans),
+/// and `investment` (angel-investor qualification plans). Future categories
+/// are added here and in the matching database CHECK constraints via
+/// migration.
+pub const MEMBERSHIP_CATEGORIES: [&str; 3] = ["token", "community", "investment"];
 
 /// Returns true when `value` is a declared membership category.
 pub fn is_valid_membership_category(value: &str) -> bool {
@@ -43,9 +44,22 @@ pub const MEMBERSHIP_SUBSCRIPTION_STATUSES: [&str; 6] = [
 ];
 
 /// Catalog audience vocabulary: `personal` catalog rows serve a single user,
-/// `team` rows serve an organization with licensed seats (`API` surface
-/// `audience` query parameter, default `personal`).
-pub const MEMBERSHIP_AUDIENCES: [&str; 2] = ["personal", "team"];
+/// `team` rows serve an organization with licensed seats, and `angel` rows
+/// sell an angel-investor qualification to a single user (never a compute
+/// membership and never licensed per seat). `API` surface `audience` query
+/// parameter defaults to `personal`.
+pub const MEMBERSHIP_AUDIENCES: [&str; 3] = ["personal", "team", "angel"];
+
+/// Qualification type vocabulary: `investor` carries angel-investor rights,
+/// `enterprise` carries organization capabilities, `membership` carries a
+/// generic membership status, and `service` carries a service entitlement.
+pub const MEMBERSHIP_QUALIFICATION_TYPES: [&str; 4] =
+    ["investor", "enterprise", "membership", "service"];
+
+/// Returns true when `value` is a declared qualification type.
+pub fn is_valid_membership_qualification_type(value: &str) -> bool {
+    MEMBERSHIP_QUALIFICATION_TYPES.contains(&value)
+}
 
 /// Returns true when `value` is a declared catalog audience.
 pub fn is_valid_membership_audience(value: &str) -> bool {
@@ -145,13 +159,16 @@ pub const MEMBERSHIP_PURCHASE_ACTION_ADD_SEATS: &str = "add_seats";
 #[serde(rename_all = "camelCase")]
 pub struct AdminMembershipCatalogMeta {
     pub categories: Vec<String>,
-    /// Catalog audience vocabulary (`personal` | `team`).
+    /// Catalog audience vocabulary (`personal` | `team` | `angel`).
     pub audiences: Vec<String>,
     pub plan_statuses: Vec<String>,
     pub package_statuses: Vec<String>,
     pub package_group_statuses: Vec<String>,
     pub billing_cycles: Vec<String>,
     pub benefit_types: Vec<String>,
+    /// Qualification type vocabulary (`investor` | `enterprise` |
+    /// `membership` | `service`).
+    pub qualification_types: Vec<String>,
     pub subscription_statuses: Vec<String>,
 }
 
@@ -183,6 +200,10 @@ pub fn admin_membership_catalog_meta() -> AdminMembershipCatalogMeta {
             .map(|value| (*value).to_owned())
             .collect(),
         benefit_types: MEMBERSHIP_BENEFIT_TYPES
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect(),
+        qualification_types: MEMBERSHIP_QUALIFICATION_TYPES
             .iter()
             .map(|value| (*value).to_owned())
             .collect(),
@@ -544,11 +565,29 @@ pub struct AppMembershipPurchaseOutcome {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+/// One qualification a plan grants (for example the angel-investor
+/// qualification or an enterprise organization capability).
+///
+/// Qualifications are not consumable balances: they describe a status or
+/// capability that fulfillment snapshots into `membership_qualification_grant`
+/// for the buying subject.
+pub struct AdminMembershipQualificationItem {
+    /// Stable qualification code referenced by grants and audit rows.
+    pub code: String,
+    pub name: String,
+    /// `investor` | `enterprise` | `membership` | `service`.
+    pub qualification_type: String,
+    pub description: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct AdminMembershipPlanItem {
     pub id: String,
-    /// Catalog classification (`token` | `community`).
+    /// Catalog classification (`token` | `community` | `investment`).
     pub category: String,
-    /// Catalog audience (`personal` | `team`).
+    /// Catalog audience (`personal` | `team` | `angel`).
     ///
     /// A plan sells to exactly one audience: `personal` levels are bought by a
     /// single user, `team` levels are bought by an organization and licensed
@@ -559,6 +598,11 @@ pub struct AdminMembershipPlanItem {
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub rank: i64,
     pub benefits: Vec<AppMembershipBenefitItem>,
+    /// Qualifications this plan grants to the buying subject.
+    pub qualifications: Vec<AdminMembershipQualificationItem>,
+    /// Platform AI quota gifted with a purchase; `0` means no gift.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub gift_quota_amount: i64,
     /// Number of non-disabled packages that sell this plan.
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub package_count: i64,
@@ -985,13 +1029,19 @@ pub struct ListAdminMembershipEntitlementsQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminMembershipPlanMutation {
     pub category: String,
-    /// Catalog audience (`personal` | `team`); decides who can buy the plan and
-    /// whether fulfillment creates a user or an organization subscription.
+    /// Catalog audience (`personal` | `team` | `angel`); decides who can buy
+    /// the plan, whether fulfillment creates a user or an organization
+    /// subscription, and whether a qualification is issued.
     pub audience: String,
     pub code: String,
     pub name: String,
     pub rank: i64,
     pub benefits: Option<Vec<AppMembershipBenefitItem>>,
+    /// Full replacement set of plan qualifications. `None` keeps the current
+    /// set; `Some([])` clears it.
+    pub qualifications: Option<Vec<AdminMembershipQualificationItem>>,
+    /// Gifted platform AI quota; non-negative and `0` by default.
+    pub gift_quota_amount: i64,
     pub status: String,
 }
 

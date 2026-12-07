@@ -154,3 +154,33 @@ UPDATE membership_package SET name = '团队旗舰版 - 按单月按坐席', des
 UPDATE membership_plan_benefit SET grant_quantity = '共享标准通道', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter-v1-benefit-queue';
 UPDATE membership_plan_benefit SET grant_quantity = '共享快速通道', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-growth-v1-benefit-queue';
 UPDATE membership_plan_benefit SET grant_quantity = '专属 VIP 通道', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-scale-v1-benefit-queue';
+
+-- ---------------------------------------------------------------------------
+-- Angel membership (investment qualification) plan family
+-- ---------------------------------------------------------------------------
+UPDATE membership_plan SET name = '天使会员·启航', description = '入门天使会员：购买天使投资人出资资格，默认不赠送额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-observer';
+UPDATE membership_plan SET name = '天使会员·领投', description = '含天使投资人资格与跟投资格，赠送 20,000 平台额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-lead';
+UPDATE membership_plan SET name = '天使会员·合伙人', description = '含天使投资人、跟投与领投资格，赠送 100,000 平台额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-partner';
+
+UPDATE membership_plan_version SET title = '天使会员·启航', description = '入门天使会员：天使投资人出资资格，默认不赠送额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-observer-v1';
+UPDATE membership_plan_version SET title = '天使会员·领投', description = '含跟投资格与 20,000 平台额度赠送。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-lead-v1';
+UPDATE membership_plan_version SET title = '天使会员·合伙人', description = '含领投资格与 100,000 平台额度赠送。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-partner-v1';
+
+UPDATE membership_qualification_definition SET name = '天使投资人资格', description = '获得参与平台路演项目天使轮出资的资格。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_investor_qualification';
+UPDATE membership_qualification_definition SET name = '跟投资格', description = '可跟随平台领投方参与指定轮次跟投。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_co_invest_right';
+UPDATE membership_qualification_definition SET name = '领投资格', description = '可发起并领投平台路演项目。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_lead_invest_right';
+UPDATE membership_qualification_definition SET name = '企业工作台管理资格', description = '组织所有者可管理成员、坐席与账单联系人。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_workspace_admin';
+UPDATE membership_qualification_definition SET name = '企业单点登录', description = '组织成员可通过企业身份提供商登录。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_sso';
+UPDATE membership_qualification_definition SET name = '企业发票资格', description = '组织采购支持合并开具企业发票。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_invoice';
+UPDATE membership_qualification_definition SET name = '审计日志导出', description = '组织管理员可导出订阅与坐席审计记录。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_audit_log';
+UPDATE membership_qualification_definition SET name = '专属客户成功经理', description = '为组织账户配备专属客户成功经理与升级通道。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_dedicated_support';
+
+UPDATE membership_package_group SET name = '天使年度会员', description = '按年续费，持续保有出资资格', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-annual';
+UPDATE membership_package_group SET name = '天使单次购买', description = '一年有效期，不自动续费', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-once';
+
+UPDATE membership_package SET name = '天使会员·启航 - 年度', description = '天使投资人出资资格，按年续费，默认不赠送额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-observer-annual';
+UPDATE membership_package SET name = '天使会员·启航 - 单次', description = '天使投资人出资资格，一年有效，默认不赠送额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-observer-once';
+UPDATE membership_package SET name = '天使会员·领投 - 年度', description = '天使投资人 + 跟投资格，按年续费，赠送 20,000 额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-lead-annual';
+UPDATE membership_package SET name = '天使会员·领投 - 单次', description = '天使投资人 + 跟投资格，一年有效，赠送 20,000 额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-lead-once';
+UPDATE membership_package SET name = '天使会员·合伙人 - 年度', description = '天使投资人 + 跟投 + 领投资格，按年续费，赠送 100,000 额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-partner-annual';
+UPDATE membership_package SET name = '天使会员·合伙人 - 单次', description = '天使投资人 + 跟投 + 领投资格，一年有效，赠送 100,000 额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-partner-once';

@@ -36,6 +36,7 @@ export type { TeamSubscriptionStatus } from './team-subscription-status';
 export type { AdminTeamSubscriptionItem } from './admin-team-subscription-item';
 export type { AdminTeamSubscriptionListResponse } from './admin-team-subscription-list-response';
 export type { MembershipAudience } from './membership-audience';
+export type { AdminMembershipQualificationItem } from './admin-membership-qualification-item';
 export type { AdminTeamSeatItem } from './admin-team-seat-item';
 export type { AdminTeamSeatListResponse } from './admin-team-seat-list-response';
 export type { AdminTeamSeatResponse } from './admin-team-seat-response';

@@ -404,12 +404,17 @@ fn membership_service_contract_exposes_membership_package_catalog_operations() {
 }
 
 #[test]
-fn membership_audience_vocabulary_is_personal_and_team() {
+fn membership_audience_vocabulary_is_personal_team_and_angel() {
     assert_eq!(MembershipAudience::Personal.as_storage_str(), "personal");
     assert_eq!(MembershipAudience::Team.as_storage_str(), "team");
+    assert_eq!(MembershipAudience::Angel.as_storage_str(), "angel");
     assert_eq!(
         MembershipAudience::parse(" TEAM ").unwrap(),
         MembershipAudience::Team
+    );
+    assert_eq!(
+        MembershipAudience::parse("angel").unwrap(),
+        MembershipAudience::Angel
     );
     assert!(MembershipAudience::parse("company").is_err());
     assert_eq!(MembershipAudience::Personal.to_string(), "personal");

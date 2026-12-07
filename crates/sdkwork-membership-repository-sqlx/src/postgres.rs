@@ -23,8 +23,8 @@ use crate::read_model::is_missing_postgres_read_model;
 use crate::shared::{
     build_package_group_from_packages, current_timestamp_string, decimal_string,
     escape_like_pattern, map_membership_package_record, paid_membership_purchase_submit_command,
-    parse_coupon_subscription_quota_policy, parse_points_amount, plan_code_from_rank,
-    plan_rank_from_code, privilege_usage_from_benefits, resolve_catalog_scope,
+    normalize_catalog_audience, parse_coupon_subscription_quota_policy, parse_points_amount,
+    plan_code_from_rank, plan_rank_from_code, privilege_usage_from_benefits, resolve_catalog_scope,
     resolve_membership_purchase_binding, stable_membership_i64_id, subscription_quota_day_bounds,
     validate_coupon_subscription_quota_contract, validate_membership_purchase_action,
     CurrentMembershipSnapshot, MembershipPurchaseBinding, MembershipPurchasePersistenceMode,
@@ -36,6 +36,7 @@ use crate::{
     is_valid_membership_seat_policy, plan_audience_change_conflicts,
     AdminMembershipEntitlementItem, AdminMembershipFuture, AdminMembershipMemberItem,
     AdminMembershipPackageGroupItem, AdminMembershipPackageItem, AdminMembershipPlanItem,
+    AdminMembershipQualificationItem,
     AdminMembershipStore, AdminTeamSubscriptionItem, AppMembershipBenefitItem,
     AdminAssignTeamSeatCommand, AdminMembershipSubject, AdminReconcileTeamSeatsCommand,
     AdminReleaseTeamSeatCommand, AdminTeamSeatItem, AdminUpdateTeamSeatPolicyCommand,
@@ -104,6 +105,7 @@ SELECT
     CAST(COALESCE(g.sort_weight, 0) AS INTEGER) AS group_sort_weight,
     l.plan_no AS plan_no,
     l.name AS plan_name,
+    COALESCE(l.audience, 'personal') AS audience,
     CAST(l.rank AS INTEGER) AS rank,
     p.category AS package_category
 FROM membership_package p
@@ -182,13 +184,20 @@ SELECT
     p.description,
     p.category AS category,
     p.audience AS audience,
+    CAST(COALESCE(p.gift_quota_amount, 0) AS INTEGER) AS gift_quota_amount,
     b.id AS plan_benefit_id,
     b.benefit_code,
     CAST(b.grant_quantity AS TEXT) AS grant_quantity,
     b.usage_policy,
     d.name AS benefit_name,
     d.benefit_type,
-    d.description AS benefit_description
+    d.description AS benefit_description,
+    q.qualification_code,
+    q.sort_weight AS qualification_sort_weight,
+    qd.name AS qualification_name,
+    qd.qualification_type AS qualification_type,
+    qd.description AS qualification_description,
+    q.status AS qualification_status
 FROM membership_plan p
 LEFT JOIN membership_plan_version v
     ON v.plan_id = p.id
@@ -201,11 +210,18 @@ LEFT JOIN membership_plan_benefit b
 LEFT JOIN membership_benefit_definition d
     ON d.id = b.benefit_id
    AND d.tenant_id = b.tenant_id
+LEFT JOIN membership_plan_qualification q
+    ON q.plan_version_id = v.id
+   AND q.tenant_id = p.tenant_id
+   AND q.status = 'active'
+LEFT JOIN membership_qualification_definition qd
+    ON qd.id = q.qualification_id
+   AND qd.tenant_id = q.tenant_id
 WHERE (p.tenant_id = CAST($1 AS TEXT))
   AND (p.organization_id = CAST($2 AS TEXT) OR p.organization_id = '0')
   AND p.status = 'active'
   AND CAST(p.rank AS INTEGER) = $3
-ORDER BY b.sort_weight ASC, b.id ASC
+ORDER BY b.sort_weight ASC, b.id ASC, q.sort_weight ASC, q.qualification_code ASC
 "#;
 
 const LOAD_MEMBERSHIP_PLAN_BY_STORAGE_ID: &str = r#"
@@ -217,13 +233,20 @@ SELECT
     p.description,
     p.category AS category,
     p.audience AS audience,
+    CAST(COALESCE(p.gift_quota_amount, 0) AS INTEGER) AS gift_quota_amount,
     b.id AS plan_benefit_id,
     b.benefit_code,
     CAST(b.grant_quantity AS TEXT) AS grant_quantity,
     b.usage_policy,
     d.name AS benefit_name,
     d.benefit_type,
-    d.description AS benefit_description
+    d.description AS benefit_description,
+    q.qualification_code,
+    q.sort_weight AS qualification_sort_weight,
+    qd.name AS qualification_name,
+    qd.qualification_type AS qualification_type,
+    qd.description AS qualification_description,
+    q.status AS qualification_status
 FROM membership_plan p
 LEFT JOIN membership_plan_version v
     ON v.plan_id = p.id
@@ -236,9 +259,16 @@ LEFT JOIN membership_plan_benefit b
 LEFT JOIN membership_benefit_definition d
     ON d.id = b.benefit_id
    AND d.tenant_id = b.tenant_id
+LEFT JOIN membership_plan_qualification q
+    ON q.plan_version_id = v.id
+   AND q.tenant_id = p.tenant_id
+   AND q.status = 'active'
+LEFT JOIN membership_qualification_definition qd
+    ON qd.id = q.qualification_id
+   AND qd.tenant_id = q.tenant_id
 WHERE p.id = $1
   AND p.status = 'active'
-ORDER BY b.sort_weight ASC, b.id ASC
+ORDER BY b.sort_weight ASC, b.id ASC, q.sort_weight ASC, q.qualification_code ASC
 "#;
 
 const LOAD_MEMBERSHIP: &str = r#"
@@ -261,6 +291,39 @@ WHERE m.tenant_id = CAST($1 AS TEXT)
   AND (m.organization_id = '0' OR m.organization_id = CAST($2 AS TEXT))
   AND m.subject_type = 'user'
   AND m.subject_id = CAST($3 AS TEXT)
+  AND COALESCE(l.audience, 'personal') <> 'angel'
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT 1
+"#;
+
+/// Audience-scoped current-membership lookup used only by purchase validation.
+///
+/// `LOAD_MEMBERSHIP` is the compute-membership projection and deliberately
+/// excludes the angel audience. Renew/upgrade still need to find the caller's
+/// angel subscription when the target package is an angel plan, so this query
+/// keeps the same ordering but narrows to the target audience.
+const LOAD_MEMBERSHIP_FOR_AUDIENCE: &str = r#"
+SELECT
+    m.id AS membership_id,
+    m.plan_id AS plan_storage_id,
+    m.status,
+    CAST(m.starts_at AS TEXT) AS starts_at,
+    CAST(m.expires_at AS TEXT) AS expires_at,
+    l.plan_no AS plan_no,
+    l.name AS plan_name,
+    COALESCE(l.audience, 'personal') AS audience,
+    CAST(l.rank AS INTEGER) AS rank,
+    CAST(COALESCE(pkg.price_amount, '0') AS TEXT) AS total_spent
+FROM membership_subscription m
+LEFT JOIN membership_plan l
+    ON l.id = m.plan_id
+LEFT JOIN membership_package pkg
+    ON pkg.id = m.package_id
+WHERE m.tenant_id = CAST($1 AS TEXT)
+  AND (m.organization_id = '0' OR m.organization_id = CAST($2 AS TEXT))
+  AND m.subject_type = 'user'
+  AND m.subject_id = CAST($3 AS TEXT)
+  AND COALESCE(l.audience, 'personal') = $4
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1
 "#;
@@ -1110,6 +1173,7 @@ async fn list_admin_membership_plans(
             p.status,
             p.category AS category,
             p.audience AS audience,
+            CAST(COALESCE(p.gift_quota_amount, 0) AS INTEGER) AS gift_quota_amount,
             p.description AS description,
             CAST((
                 SELECT COUNT(*)
@@ -1136,7 +1200,13 @@ async fn list_admin_membership_plans(
             b.usage_policy,
             d.name AS benefit_name,
             d.benefit_type,
-            d.description AS benefit_description
+            d.description AS benefit_description,
+            q.qualification_code,
+            q.sort_weight AS qualification_sort_weight,
+            qd.name AS qualification_name,
+            qd.qualification_type AS qualification_type,
+            qd.description AS qualification_description,
+            q.status AS qualification_status
         FROM membership_plan p
         LEFT JOIN membership_plan_version v
             ON v.plan_id = p.id
@@ -1149,9 +1219,17 @@ async fn list_admin_membership_plans(
         LEFT JOIN membership_benefit_definition d
             ON d.id = b.benefit_id
            AND d.tenant_id = b.tenant_id
+        LEFT JOIN membership_plan_qualification q
+            ON q.plan_version_id = v.id
+           AND q.tenant_id = p.tenant_id
+           AND q.status = 'active'
+        LEFT JOIN membership_qualification_definition qd
+            ON qd.id = q.qualification_id
+           AND qd.tenant_id = q.tenant_id
         WHERE p.tenant_id = $1
           AND p.id IN ({placeholders})
-        ORDER BY p.rank ASC, p.plan_no ASC, b.sort_weight ASC, b.id ASC
+        ORDER BY p.rank ASC, p.plan_no ASC, b.sort_weight ASC, b.id ASC,
+                 q.sort_weight ASC, q.qualification_code ASC
         "#
     );
     let mut db_query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&tenant_id);
@@ -1172,9 +1250,9 @@ async fn create_admin_membership_plan(
     sqlx::query(
         r#"
         INSERT INTO membership_plan
-            (id, tenant_id, organization_id, category, audience, plan_no, plan_code, name, rank, description, status, created_at, updated_at)
+            (id, tenant_id, organization_id, category, audience, plan_no, plan_code, name, rank, gift_quota_amount, description, status, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $4, $10, $5, $5, $6, $7, NULL, $8, $9::timestamptz, $9::timestamptz)
+            ($1, $2, $3, $4, $10, $5, $5, $6, $7, $11, NULL, $8, $9::timestamptz, $9::timestamptz)
         "#,
     )
     .bind(&command.plan_id)
@@ -1187,6 +1265,7 @@ async fn create_admin_membership_plan(
     .bind(&command.input.status)
     .bind(&command.requested_at)
     .bind(&command.input.audience)
+    .bind(command.input.gift_quota_amount)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to create membership plan", error))?;
@@ -1207,6 +1286,16 @@ async fn create_admin_membership_plan(
         &command.plan_id,
         &plan_version_id,
         command.input.benefits.as_deref().unwrap_or(&[]),
+        &command.requested_at,
+    )
+    .await?;
+    replace_admin_plan_qualifications(
+        pool,
+        &tenant_id,
+        &organization_id,
+        &command.plan_id,
+        &plan_version_id,
+        command.input.qualifications.as_deref().unwrap_or(&[]),
         &command.requested_at,
     )
     .await?;
@@ -1303,6 +1392,7 @@ async fn update_admin_membership_plan(
             plan_code = $1,
             name = $2,
             rank = $3,
+            gift_quota_amount = $11,
             status = $4,
             category = $5,
             audience = $9,
@@ -1322,6 +1412,7 @@ async fn update_admin_membership_plan(
     .bind(&tenant_id)
     .bind(&command.input.audience)
     .bind(&organization_id)
+    .bind(command.input.gift_quota_amount)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to update membership plan", error))?;
@@ -1333,6 +1424,18 @@ async fn update_admin_membership_plan(
             &plan_id,
             &plan_version_id,
             benefits,
+            &command.requested_at,
+        )
+        .await?;
+    }
+    if let Some(qualifications) = command.input.qualifications.as_deref() {
+        replace_admin_plan_qualifications(
+            pool,
+            &tenant_id,
+            &organization_id_text(command.subject.organization_id),
+            &plan_id,
+            &plan_version_id,
+            qualifications,
             &command.requested_at,
         )
         .await?;
@@ -2397,6 +2500,7 @@ async fn load_admin_membership_plan(
             p.status,
             p.category AS category,
             p.audience AS audience,
+            CAST(COALESCE(p.gift_quota_amount, 0) AS INTEGER) AS gift_quota_amount,
             p.description AS description,
             CAST((
                 SELECT COUNT(*)
@@ -2423,7 +2527,13 @@ async fn load_admin_membership_plan(
             b.usage_policy,
             d.name AS benefit_name,
             d.benefit_type,
-            d.description AS benefit_description
+            d.description AS benefit_description,
+            q.qualification_code,
+            q.sort_weight AS qualification_sort_weight,
+            qd.name AS qualification_name,
+            qd.qualification_type AS qualification_type,
+            qd.description AS qualification_description,
+            q.status AS qualification_status
         FROM membership_plan p
         LEFT JOIN membership_plan_version v
             ON v.plan_id = p.id
@@ -2436,9 +2546,16 @@ async fn load_admin_membership_plan(
         LEFT JOIN membership_benefit_definition d
             ON d.id = b.benefit_id
            AND d.tenant_id = b.tenant_id
+        LEFT JOIN membership_plan_qualification q
+            ON q.plan_version_id = v.id
+           AND q.tenant_id = p.tenant_id
+           AND q.status = 'active'
+        LEFT JOIN membership_qualification_definition qd
+            ON qd.id = q.qualification_id
+           AND qd.tenant_id = q.tenant_id
         WHERE p.tenant_id = $1
           AND (p.id = $2 OR p.plan_no = $2)
-        ORDER BY b.sort_weight ASC, b.id ASC
+        ORDER BY b.sort_weight ASC, b.id ASC, q.sort_weight ASC, q.qualification_code ASC
         "#,
     )
     .bind(&tenant_id)
@@ -2759,6 +2876,112 @@ async fn replace_admin_plan_benefits(
     Ok(())
 }
 
+/// Replaces the qualification set of one plan version.
+///
+/// Qualifications are catalog definitions plus a version-scoped binding. The
+/// definition is upserted by stable code so re-saving a plan never forks a
+/// qualification identity, and existing grants keep pointing at the code they
+/// were issued with.
+async fn replace_admin_plan_qualifications(
+    pool: &PgPool,
+    tenant_id: &str,
+    organization_id: &str,
+    plan_id: &str,
+    plan_version_id: &str,
+    qualifications: &[AdminMembershipQualificationItem],
+    requested_at: &str,
+) -> AppMembershipResult<()> {
+    sqlx::query(
+        "DELETE FROM membership_plan_qualification \
+         WHERE plan_version_id = $1 AND tenant_id = $2 AND organization_id = $3",
+    )
+    .bind(plan_version_id)
+    .bind(tenant_id)
+    .bind(organization_id)
+    .execute(pool)
+    .await
+    .map_err(|error| store_error("failed to clear membership plan qualifications", error))?;
+
+    for (index, qualification) in qualifications.iter().enumerate() {
+        let qualification_code = admin_qualification_code(qualification, index + 1);
+        let qualification_id = format!("qualification-definition-{}", storage_key(&qualification_code));
+        let qualification_type = qualification
+            .qualification_type
+            .trim()
+            .to_ascii_lowercase();
+        let qualification_type = if matches!(
+            qualification_type.as_str(),
+            "investor" | "enterprise" | "membership" | "service"
+        ) {
+            qualification_type
+        } else {
+            "membership".to_owned()
+        };
+        let status = if qualification.status.trim().eq_ignore_ascii_case("inactive") {
+            "inactive"
+        } else {
+            "active"
+        };
+        sqlx::query(
+            r#"
+            INSERT INTO membership_qualification_definition
+                (id, tenant_id, organization_id, qualification_code, name,
+                 qualification_type, description, status, created_at, updated_at)
+            VALUES
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $9::timestamptz)
+            ON CONFLICT(tenant_id, organization_id, qualification_code) DO UPDATE SET
+                id = excluded.id,
+                name = excluded.name,
+                qualification_type = excluded.qualification_type,
+                description = excluded.description,
+                status = excluded.status,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&qualification_id)
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(&qualification_code)
+        .bind(qualification.name.trim())
+        .bind(&qualification_type)
+        .bind(qualification.description.as_deref())
+        .bind(status)
+        .bind(requested_at)
+        .execute(pool)
+        .await
+        .map_err(|error| store_error("failed to upsert qualification definition", error))?;
+
+        let plan_qualification_id = format!(
+            "{plan_version_id}-qualification-{}",
+            index + 1
+        );
+        sqlx::query(
+            r#"
+            INSERT INTO membership_plan_qualification
+                (id, tenant_id, organization_id, plan_id, plan_version_id,
+                 qualification_id, qualification_code, sort_weight, status,
+                 created_at, updated_at)
+            VALUES
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $10::timestamptz)
+            "#,
+        )
+        .bind(&plan_qualification_id)
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(plan_id)
+        .bind(plan_version_id)
+        .bind(&qualification_id)
+        .bind(&qualification_code)
+        .bind((index + 1) as i64)
+        .bind(status)
+        .bind(requested_at)
+        .execute(pool)
+        .await
+        .map_err(|error| store_error("failed to insert membership plan qualification", error))?;
+    }
+    Ok(())
+}
+
 /// Ensures the membership package group referenced by an admin package
 /// mutation exists, creating it on first use (idempotent), so external
 /// integrations can register packages under their own group code.
@@ -2977,6 +3200,8 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
                     rank
                 },
                 benefits: Vec::new(),
+                qualifications: Vec::new(),
+                gift_quota_amount: integer_cell(row, "gift_quota_amount").max(0),
                 package_count: integer_cell(row, "package_count"),
                 billing_cycles: canonical_billing_cycles_cell(row, "billing_cycles"),
                 description: optional_string_cell(row, "description"),
@@ -2991,6 +3216,15 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
                 .any(|item| item.benefit_key.as_deref() == benefit.benefit_key.as_deref())
             {
                 plan.benefits.push(benefit);
+            }
+        }
+        if let Some(qualification) = plan_qualification_from_row(row) {
+            if !plan
+                .qualifications
+                .iter()
+                .any(|item| item.code == qualification.code)
+            {
+                plan.qualifications.push(qualification);
             }
         }
     }
@@ -3512,11 +3746,10 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
         let plan_no = string_cell(row, "plan_no");
         let rank = integer_cell(row, "rank");
         // Catalog audience decides purchase binding: `team` plans create an
-        // organization subscription with licensed seats.
-        let audience = match string_cell(row, "audience").to_ascii_lowercase().as_str() {
-            "team" => "team".to_owned(),
-            _ => "personal".to_owned(),
-        };
+        // organization subscription with licensed seats; `angel` plans create
+        // a user subscription that issues an investor qualification.
+        let audience = normalize_catalog_audience(Some(&string_cell(row, "audience")));
+        let gift_quota_amount = integer_cell(row, "gift_quota_amount").max(0);
         let plan = grouped
             .entry(id_text.clone())
             .or_insert_with(|| StoredMembershipPlan {
@@ -3535,6 +3768,8 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
                     badge: Some(plan_badge(&plan_no).to_owned()),
                 },
                 benefits: Vec::new(),
+                qualifications: Vec::new(),
+                gift_quota_amount,
                 rank,
             });
         if let Some(benefit) = plan_benefit_from_row(row, (plan.benefits.len() + 1) as i64) {
@@ -3544,6 +3779,15 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
                 .any(|item| item.benefit_key.as_deref() == benefit.benefit_key.as_deref())
             {
                 plan.benefits.push(benefit);
+            }
+        }
+        if let Some(qualification) = plan_qualification_from_row(row) {
+            if !plan
+                .qualifications
+                .iter()
+                .any(|item| item.code == qualification.code)
+            {
+                plan.qualifications.push(qualification);
             }
         }
     }
@@ -3584,6 +3828,29 @@ fn plan_benefit_from_row(
     })
 }
 
+/// Reads one plan qualification from a joined admin/read-model row.
+///
+/// Plan benefit and qualification joins multiply rows; callers de-duplicate by
+/// qualification code, so this only reports the qualification when the row
+/// actually carries one.
+fn plan_qualification_from_row(
+    row: &sqlx::postgres::PgRow,
+) -> Option<AdminMembershipQualificationItem> {
+    let code = optional_string_cell(row, "qualification_code")?;
+    let qualification_type = optional_string_cell(row, "qualification_type")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "membership".to_owned());
+    Some(AdminMembershipQualificationItem {
+        code: code.clone(),
+        name: optional_string_cell(row, "qualification_name").unwrap_or(code),
+        qualification_type,
+        description: optional_string_cell(row, "qualification_description"),
+        status: optional_string_cell(row, "qualification_status")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "active".to_owned()),
+    })
+}
+
 fn plan_required_points(plan_no: &str) -> i64 {
     match plan_no {
         "pro" => 5_000,
@@ -3601,6 +3868,7 @@ fn plan_badge(plan_no: &str) -> &'static str {
         // Community (circle) plan family badges; token plans fall back to Free.
         "community-basic" | "community_basic" => "Community",
         "community-plus" | "community_plus" => "Community Plus",
+        value if value.starts_with("angel") => "Angel",
         _ => "Free",
     }
 }
@@ -4054,6 +4322,10 @@ fn map_points_history_item(row: &sqlx::postgres::PgRow) -> AppMembershipPointsHi
 struct CurrentMembership {
     membership_id: String,
     rank: i64,
+    /// Catalog audience (`personal` | `team` | `angel`) of the plan behind
+    /// this subscription. Renew/upgrade stay inside one audience so an angel
+    /// qualification can never be renewed or upgraded into a compute plan.
+    audience: String,
     plan_name: String,
     status: String,
     starts_at: String,
@@ -4101,6 +4373,7 @@ fn map_membership(row: &sqlx::postgres::PgRow) -> CurrentMembership {
     CurrentMembership {
         membership_id: string_cell(row, "membership_id"),
         rank,
+        audience: normalize_catalog_audience(optional_string_cell(row, "audience").as_deref()),
         plan_name: string_cell(row, "plan_name"),
         status: membership_status_label(&string_cell(row, "status")).to_owned(),
         starts_at: string_cell(row, "starts_at"),
@@ -4147,7 +4420,9 @@ async fn reserve_membership_purchase(
     let package =
         load_package_for_purchase(tx, tenant_id, organization_id, command.package_id).await?;
     let plan = load_plan_for_package(tx, &package).await?;
-    let current = load_current_membership_for_validation(&mut **tx, command.subject).await?;
+    let current =
+        load_current_membership_for_validation(&mut **tx, command.subject, Some(&plan.audience))
+            .await?;
     let membership_active = current
         .as_ref()
         .map(|item| {
@@ -4159,7 +4434,9 @@ async fn reserve_membership_purchase(
         &command.action,
         membership_active,
         current_rank,
+        current.as_ref().map(|item| item.audience.as_str()),
         plan.rank,
+        &plan.audience,
     )?;
     let binding = resolve_membership_purchase_binding(
         command,
@@ -4221,17 +4498,31 @@ fn purchase_status_from_subscription_status(subscription_status: &str) -> String
 async fn load_current_membership_for_validation<'e, E>(
     executor: E,
     subject: AppMembershipSubject,
+    target_audience: Option<&str>,
 ) -> AppMembershipResult<Option<CurrentMembership>>
 where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
-    let row = sqlx::query(LOAD_MEMBERSHIP)
-        .bind(subject.tenant_id)
-        .bind(subject.organization_id)
-        .bind(subject.user_id)
-        .fetch_optional(executor)
-        .await
-        .or_else(none_when_read_model_is_missing)?;
+    let row = match target_audience {
+        Some(audience) => {
+            sqlx::query(LOAD_MEMBERSHIP_FOR_AUDIENCE)
+                .bind(subject.tenant_id)
+                .bind(subject.organization_id)
+                .bind(subject.user_id)
+                .bind(audience)
+                .fetch_optional(executor)
+                .await
+        }
+        None => {
+            sqlx::query(LOAD_MEMBERSHIP)
+                .bind(subject.tenant_id)
+                .bind(subject.organization_id)
+                .bind(subject.user_id)
+                .fetch_optional(executor)
+                .await
+        }
+    }
+    .or_else(none_when_read_model_is_missing)?;
     Ok(row.as_ref().map(map_membership))
 }
 
@@ -4976,6 +5267,26 @@ async fn activate_membership_purchase(
     .await
     .map_err(|error| store_error("failed to activate entitlement accounts", error))?;
 
+    // Qualification grants follow the same pending -> active lifecycle as the
+    // subscription they were issued with.
+    sqlx::query(
+        r#"
+        UPDATE membership_qualification_grant
+        SET status = 'active',
+            updated_at = $1::timestamptz
+        WHERE source_type = 'membership_subscription'
+          AND source_id = $2
+          AND tenant_id = CAST($3 AS TEXT)
+          AND status = 'pending'
+        "#,
+    )
+    .bind(&updated_at)
+    .bind(&subscription_id)
+    .bind(command.subject.tenant_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to activate membership qualification grants", error))?;
+
     Ok(FulfillMembershipPurchaseOutcome {
         accepted: true,
         replayed: false,
@@ -5598,6 +5909,109 @@ async fn insert_entitlements(
         )
         .await?;
     }
+    // Angel plans may include a gifted platform quota. The default is 0 (no
+    // gift): buying the plan then only buys the investor qualification. When
+    // an operator does configure a gift, it lands in the same `ai_quota`
+    // account as any plan-declared quota benefit, through its own slot so the
+    // two grants can never collide.
+    if plan.audience == "angel" && plan.gift_quota_amount > 0 {
+        insert_entitlement_grant_record(
+            tx,
+            command,
+            binding,
+            "gift_quota",
+            &membership_benefit_definition_id_for_code("ai_quota"),
+            &plan.gift_quota_amount.to_string(),
+            expires_at,
+        )
+        .await?;
+    }
+    // Qualifications are status/capability grants rather than consumable
+    // balances. Personal and angel plans grant to the buyer user; team plans
+    // grant to the licensed organization when the purchase is bound to a real
+    // organization (an unbound team purchase grants nothing yet).
+    let qualification_subject = if plan.audience == "team" {
+        command
+            .organization_subject_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "0")
+            .map(str::to_owned)
+            .or_else(|| {
+                (command.subject.organization_id > 0)
+                    .then(|| command.subject.organization_id.to_string())
+            })
+            .map(|subject_id| ("organization", subject_id))
+    } else {
+        Some(("user", command.subject.user_id.to_string()))
+    };
+    if let Some((subject_type, subject_id)) = qualification_subject {
+        for (index, qualification) in plan.qualifications.iter().enumerate() {
+            insert_qualification_grant_record(
+                tx,
+                command,
+                binding,
+                &(index + 1).to_string(),
+                qualification,
+                subject_type,
+                &subject_id,
+                expires_at,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Inserts one qualification grant for a subject.
+///
+/// The grant snapshots the qualification code and type at fulfillment time, so
+/// later plan edits cannot rewrite what the member was granted. It starts
+/// `pending` and is activated together with the subscription's entitlement
+/// grants; the unique subject/source key keeps a replay idempotent.
+#[allow(clippy::too_many_arguments)]
+async fn insert_qualification_grant_record(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &SubmitMembershipPurchaseCommand,
+    binding: &MembershipPurchaseBinding,
+    slot: &str,
+    qualification: &AdminMembershipQualificationItem,
+    subject_type: &str,
+    subject_id: &str,
+    expires_at: &str,
+) -> AppMembershipResult<()> {
+    let period_id = membership_period_id(&binding.membership_uuid, &command.order_no);
+    let grant_id = format!("{period_id}-qualification-grant-{slot}");
+    sqlx::query(
+        r#"
+        INSERT INTO membership_qualification_grant
+            (id, uuid, tenant_id, organization_id, qualification_code,
+             qualification_type, subject_type, subject_id, source_type, source_id,
+             status, granted_at, expires_at, created_at, updated_at)
+        VALUES
+            ($1, $2, CAST($3 AS TEXT), CAST($4 AS TEXT), $5, $6, $7, CAST($8 AS TEXT),
+             'membership_subscription', $9, 'pending', $10::timestamptz, $11::timestamptz,
+             $12::timestamptz, $13::timestamptz)
+        ON CONFLICT (tenant_id, subject_type, subject_id, qualification_code, source_id)
+        DO NOTHING
+        "#,
+    )
+    .bind(&grant_id)
+    .bind(sdkwork_utils_rust::uuid())
+    .bind(command.subject.tenant_id)
+    .bind(command.subject.organization_id)
+    .bind(&qualification.code)
+    .bind(&qualification.qualification_type)
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(&binding.membership_uuid)
+    .bind(&command.requested_at)
+    .bind(expires_at)
+    .bind(&command.requested_at)
+    .bind(&command.requested_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to insert membership qualification grant", error))?;
     Ok(())
 }
 
@@ -5906,6 +6320,21 @@ async fn expire_due_memberships_in_tx(
     .await
     .map_err(|error| store_error("failed to expire membership entitlement grants", error))?
     .rows_affected() as i64;
+
+    sqlx::query(
+        r#"
+        UPDATE membership_qualification_grant
+        SET status = 'expired', updated_at = CAST($1 AS TIMESTAMPTZ)
+        WHERE status = 'active'
+          AND (source_type = 'membership_subscription' AND source_id = ANY($2)
+               OR expires_at IS NOT NULL AND expires_at < CAST($1 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(&now)
+    .bind(&due_ids)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to expire membership qualification grants", error))?;
 
     let expired_accounts = sqlx::query(
         r#"
@@ -7791,7 +8220,8 @@ async fn recharge_subscription_quota(
     }
 
     // 仅对当前有效订阅开放充值（status='active' 且未到期）
-    let membership = load_current_membership_for_validation(&mut *tx, command.subject).await?;
+    let membership =
+        load_current_membership_for_validation(&mut *tx, command.subject, None).await?;
     let Some(membership) = membership else {
         return Err(CommerceServiceError::conflict(
             "membership quota recharge requires an active membership subscription",
@@ -8445,6 +8875,18 @@ fn admin_benefit_code(benefit: &AppMembershipBenefitItem, fallback_index: usize)
         .unwrap_or_else(|| format!("membership_benefit_{fallback_index}"))
 }
 
+fn admin_qualification_code(
+    qualification: &AdminMembershipQualificationItem,
+    fallback_index: usize,
+) -> String {
+    let code = qualification.code.trim().to_ascii_lowercase();
+    if code.is_empty() {
+        format!("membership_qualification_{fallback_index}")
+    } else {
+        code
+    }
+}
+
 fn membership_benefit_definition_id_for_code(benefit_code: &str) -> String {
     match benefit_code {
         "ai_quota" => "seed-benefit-ai-quota".to_owned(),
@@ -8580,12 +9022,7 @@ fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
 /// Reads a catalog audience column, defaulting to `personal` for rows written
 /// before the audience vocabulary existed.
 fn catalog_audience_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
-    let value = string_cell(row, column).trim().to_ascii_lowercase();
-    if value == "team" {
-        "team".to_owned()
-    } else {
-        "personal".to_owned()
-    }
+    normalize_catalog_audience(Some(&string_cell(row, column)))
 }
 
 /// Reads a single billing cycle, falling back to the cycle implied by the

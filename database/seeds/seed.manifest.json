@@ -21,7 +21,7 @@
     "zh-CN": {
       "version": "1.0.0",
       "required": true,
-      "checksum": "sha256:77eb3ce73a807229b4f92b1ba56bf0c0666f61e4f1aa3307cc13b701ca3bc327",
+      "checksum": "sha256:978756a254b241279741247446d2122f6246628cc67933501e86f62f9d38d8c4",
       "files": [
         "locales/zh-CN/001_catalog_locale.sql"
       ]
@@ -29,7 +29,7 @@
     "en-US": {
       "version": "1.0.0",
       "required": true,
-      "checksum": "sha256:b616a84fc1991cb5490bd2a9c4ec3c4a11394f1c421f9b2c9b5657b22fd8b938",
+      "checksum": "sha256:9e7b420aaba368594d2fe20374a45273430b8000bd1172ee861dc7dd27fb2f0b",
       "files": [
         "locales/en-US/001_catalog_locale.sql"
       ]
@@ -39,7 +39,8 @@
     "standard": {
       "common": [
         "001_catalog.sql",
-        "002_team_catalog.sql"
+        "002_team_catalog.sql",
+        "003_angel_catalog.sql"
       ],
       "locales": {
         "zh-CN": [

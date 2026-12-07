@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS membership_plan (
     plan_code       TEXT,
     name            TEXT NOT NULL,
     rank            INTEGER NOT NULL DEFAULT 0,
+    gift_quota_amount BIGINT NOT NULL DEFAULT 0,
     description     TEXT,
     sort_weight     INTEGER NOT NULL DEFAULT 0,
     status          TEXT NOT NULL DEFAULT 'active',
@@ -46,8 +47,9 @@ CREATE TABLE IF NOT EXISTS membership_plan (
     updated_at      TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_membership_plan PRIMARY KEY (id),
     CONSTRAINT uk_membership_plan_tenant_no UNIQUE (tenant_id, organization_id, plan_no),
-    CONSTRAINT ck_membership_plan_category CHECK (category IN ('token', 'community')),
-    CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team')),
+    CONSTRAINT ck_membership_plan_category CHECK (category IN ('token', 'community', 'investment')),
+    CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel')),
+    CONSTRAINT ck_membership_plan_gift_quota CHECK (gift_quota_amount >= 0),
     CONSTRAINT ck_membership_plan_status CHECK (status IN ('active', 'inactive', 'disabled'))
 );
 
@@ -127,6 +129,85 @@ CREATE TABLE IF NOT EXISTS membership_plan_benefit (
 CREATE INDEX IF NOT EXISTS idx_membership_plan_benefit_plan
     ON membership_plan_benefit (tenant_id, plan_id, status, sort_weight);
 
+CREATE TABLE IF NOT EXISTS membership_qualification_definition (
+    id                 TEXT NOT NULL,
+    uuid               VARCHAR(64),
+    tenant_id          TEXT NOT NULL,
+    organization_id    TEXT NOT NULL DEFAULT '0',
+    qualification_code TEXT NOT NULL,
+    name               TEXT NOT NULL,
+    qualification_type TEXT NOT NULL DEFAULT 'membership',
+    description        TEXT,
+    status             TEXT NOT NULL DEFAULT 'active',
+    version            BIGINT NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ NOT NULL,
+    updated_at         TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_membership_qualification_definition PRIMARY KEY (id),
+    CONSTRAINT uk_membership_qualification_definition_tenant_code
+        UNIQUE (tenant_id, organization_id, qualification_code),
+    CONSTRAINT ck_membership_qualification_definition_type
+        CHECK (qualification_type IN ('investor', 'enterprise', 'membership', 'service')),
+    CONSTRAINT ck_membership_qualification_definition_status
+        CHECK (status IN ('active', 'inactive'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_qualification_definition_uuid
+    ON membership_qualification_definition (uuid);
+CREATE INDEX IF NOT EXISTS idx_membership_qualification_definition_tenant
+    ON membership_qualification_definition (tenant_id, organization_id, qualification_type, status);
+
+CREATE TABLE IF NOT EXISTS membership_plan_qualification (
+    id                 TEXT NOT NULL,
+    tenant_id          TEXT NOT NULL,
+    organization_id    TEXT NOT NULL DEFAULT '0',
+    plan_id            TEXT NOT NULL,
+    plan_version_id    TEXT NOT NULL,
+    qualification_id   TEXT NOT NULL,
+    qualification_code TEXT NOT NULL,
+    sort_weight        INTEGER NOT NULL DEFAULT 0,
+    status             TEXT NOT NULL DEFAULT 'active',
+    created_at         TIMESTAMPTZ NOT NULL,
+    updated_at         TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_membership_plan_qualification PRIMARY KEY (id),
+    CONSTRAINT ck_membership_plan_qualification_status
+        CHECK (status IN ('active', 'inactive'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_membership_plan_qualification_plan
+    ON membership_plan_qualification (tenant_id, plan_id, status, sort_weight);
+
+CREATE TABLE IF NOT EXISTS membership_qualification_grant (
+    id                 TEXT NOT NULL,
+    uuid               VARCHAR(64),
+    tenant_id          TEXT NOT NULL,
+    organization_id    TEXT NOT NULL DEFAULT '0',
+    qualification_code TEXT NOT NULL,
+    qualification_type TEXT NOT NULL,
+    subject_type       TEXT NOT NULL,
+    subject_id         TEXT NOT NULL,
+    source_type        TEXT NOT NULL DEFAULT 'membership_subscription',
+    source_id          TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'pending',
+    granted_at         TIMESTAMPTZ NOT NULL,
+    expires_at         TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL,
+    updated_at         TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_membership_qualification_grant PRIMARY KEY (id),
+    CONSTRAINT uk_membership_qualification_grant_subject_source
+        UNIQUE (tenant_id, subject_type, subject_id, qualification_code, source_id),
+    CONSTRAINT ck_membership_qualification_grant_subject_type
+        CHECK (subject_type IN ('user', 'organization')),
+    CONSTRAINT ck_membership_qualification_grant_status
+        CHECK (status IN ('pending', 'active', 'revoked', 'expired'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_qualification_grant_uuid
+    ON membership_qualification_grant (uuid);
+CREATE INDEX IF NOT EXISTS idx_membership_qualification_grant_subject
+    ON membership_qualification_grant (tenant_id, subject_type, subject_id, status, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_membership_qualification_grant_source
+    ON membership_qualification_grant (tenant_id, source_type, source_id);
+
 CREATE TABLE IF NOT EXISTS membership_package_group (
     id              TEXT NOT NULL,
     uuid            VARCHAR(64),
@@ -149,8 +230,8 @@ CREATE TABLE IF NOT EXISTS membership_package_group (
     updated_at      TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_membership_package_group PRIMARY KEY (id),
     CONSTRAINT uk_membership_package_group_tenant_no UNIQUE (tenant_id, organization_id, group_no),
-    CONSTRAINT ck_membership_package_group_category CHECK (category IN ('token', 'community')),
-    CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team')),
+    CONSTRAINT ck_membership_package_group_category CHECK (category IN ('token', 'community', 'investment')),
+    CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel')),
     CONSTRAINT ck_membership_package_group_status CHECK (status IN ('active', 'inactive', 'disabled')),
     CONSTRAINT ck_membership_package_group_billing_cycle CHECK (billing_cycle IS NULL OR billing_cycle IN ('once', 'day', 'week', 'month', 'quarter', 'year')),
     CONSTRAINT ck_membership_package_group_display_channel CHECK (display_channel IS NULL OR display_channel IN ('app', 'pc', 'all'))
@@ -198,8 +279,8 @@ CREATE TABLE IF NOT EXISTS membership_package (
     CONSTRAINT pk_membership_package PRIMARY KEY (id),
     CONSTRAINT uk_membership_package_tenant_no UNIQUE (tenant_id, organization_id, package_no),
     CONSTRAINT ck_membership_package_discount_range CHECK (discount >= 1 AND discount <= 100),
-    CONSTRAINT ck_membership_package_category CHECK (category IN ('token', 'community')),
-    CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team')),
+    CONSTRAINT ck_membership_package_category CHECK (category IN ('token', 'community', 'investment')),
+    CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel')),
     CONSTRAINT ck_membership_package_price_unit CHECK (price_unit IN ('package', 'seat')),
     CONSTRAINT ck_membership_package_seat_bounds CHECK (seat_min >= 1 AND seat_max >= seat_min AND seat_max <= 10000),
     CONSTRAINT ck_membership_package_seat_points CHECK (seat_points_amount >= 0),
@@ -248,7 +329,7 @@ CREATE TABLE IF NOT EXISTS membership_subscription (
     created_at               TIMESTAMPTZ NOT NULL,
     updated_at               TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_membership_subscription PRIMARY KEY (id),
-    CONSTRAINT ck_membership_subscription_category CHECK (category IN ('token', 'community')),
+    CONSTRAINT ck_membership_subscription_category CHECK (category IN ('token', 'community', 'investment')),
     CONSTRAINT ck_membership_subscription_subject_type CHECK (subject_type IN ('user', 'organization')),
     CONSTRAINT ck_membership_subscription_seat_policy CHECK (seat_policy IN ('strict', 'flex_overflow')),
     CONSTRAINT ck_membership_subscription_seats CHECK (
@@ -341,7 +422,7 @@ CREATE TABLE IF NOT EXISTS membership_period (
     created_at               TIMESTAMPTZ NOT NULL,
     updated_at               TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_membership_period PRIMARY KEY (id),
-    CONSTRAINT ck_membership_period_category CHECK (category IN ('token', 'community')),
+    CONSTRAINT ck_membership_period_category CHECK (category IN ('token', 'community', 'investment')),
     CONSTRAINT ck_membership_period_status CHECK (status IN ('pending', 'pending_activation', 'active', 'expired', 'cancelled'))
 );
 
@@ -920,7 +1001,7 @@ ALTER TABLE membership_plan
     DROP CONSTRAINT IF EXISTS ck_membership_plan_category;
 ALTER TABLE membership_plan
     ADD CONSTRAINT ck_membership_plan_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_package_group
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -928,7 +1009,7 @@ ALTER TABLE membership_package_group
     DROP CONSTRAINT IF EXISTS ck_membership_package_group_category;
 ALTER TABLE membership_package_group
     ADD CONSTRAINT ck_membership_package_group_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_package
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -936,7 +1017,7 @@ ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_category;
 ALTER TABLE membership_package
     ADD CONSTRAINT ck_membership_package_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_subscription
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -944,7 +1025,7 @@ ALTER TABLE membership_subscription
     DROP CONSTRAINT IF EXISTS ck_membership_subscription_category;
 ALTER TABLE membership_subscription
     ADD CONSTRAINT ck_membership_subscription_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_period
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -952,7 +1033,7 @@ ALTER TABLE membership_period
     DROP CONSTRAINT IF EXISTS ck_membership_period_category;
 ALTER TABLE membership_period
     ADD CONSTRAINT ck_membership_period_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 -- 2. Catalog lifecycle status vocabulary (active | inactive | disabled)
 ALTER TABLE membership_plan
@@ -1216,7 +1297,7 @@ ALTER TABLE membership_plan
     DROP CONSTRAINT IF EXISTS ck_membership_plan_category;
 ALTER TABLE membership_plan
     ADD CONSTRAINT ck_membership_plan_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_package_group
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -1225,7 +1306,7 @@ ALTER TABLE membership_package_group
     DROP CONSTRAINT IF EXISTS ck_membership_package_group_category;
 ALTER TABLE membership_package_group
     ADD CONSTRAINT ck_membership_package_group_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_package
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -1234,7 +1315,7 @@ ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_category;
 ALTER TABLE membership_package
     ADD CONSTRAINT ck_membership_package_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_subscription
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -1243,7 +1324,7 @@ ALTER TABLE membership_subscription
     DROP CONSTRAINT IF EXISTS ck_membership_subscription_category;
 ALTER TABLE membership_subscription
     ADD CONSTRAINT ck_membership_subscription_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 ALTER TABLE membership_period
     ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'token';
@@ -1252,7 +1333,7 @@ ALTER TABLE membership_period
     DROP CONSTRAINT IF EXISTS ck_membership_period_category;
 ALTER TABLE membership_period
     ADD CONSTRAINT ck_membership_period_category
-    CHECK (category IN ('token', 'community'));
+    CHECK (category IN ('token', 'community', 'investment'));
 
 -- ============================================================================
 -- 2. Catalog lifecycle status vocabulary (active | inactive | disabled)
@@ -1390,7 +1471,7 @@ ALTER TABLE membership_plan
 ALTER TABLE membership_plan
     DROP CONSTRAINT IF EXISTS ck_membership_plan_audience;
 ALTER TABLE membership_plan
-    ADD CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team'));
+    ADD CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel'));
 
 CREATE INDEX IF NOT EXISTS idx_membership_plan_tenant_audience
     ON membership_plan (tenant_id, organization_id, category, audience, status, sort_weight);
@@ -1401,7 +1482,7 @@ ALTER TABLE membership_package_group
 ALTER TABLE membership_package_group
     DROP CONSTRAINT IF EXISTS ck_membership_package_group_audience;
 ALTER TABLE membership_package_group
-    ADD CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team'));
+    ADD CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel'));
 
 -- =============================================================================
 -- 2. Per-seat pricing for team packages.
@@ -1422,7 +1503,7 @@ ALTER TABLE membership_package
 ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_audience;
 ALTER TABLE membership_package
-    ADD CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team'));
+    ADD CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel'));
 ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_price_unit;
 ALTER TABLE membership_package

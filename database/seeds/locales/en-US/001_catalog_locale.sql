@@ -151,3 +151,33 @@ UPDATE membership_package SET name = 'Team Scale - Single month per seat', descr
 UPDATE membership_plan_benefit SET grant_quantity = 'Shared standard lane', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter-v1-benefit-queue';
 UPDATE membership_plan_benefit SET grant_quantity = 'Shared fast lane', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-growth-v1-benefit-queue';
 UPDATE membership_plan_benefit SET grant_quantity = 'Dedicated VIP lane', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-scale-v1-benefit-queue';
+
+-- ---------------------------------------------------------------------------
+-- Angel membership (investment qualification) plan family
+-- ---------------------------------------------------------------------------
+UPDATE membership_plan SET name = 'Angel Membership - Launch', description = 'Entry angel membership: buys the angel-investor qualification only, with no gifted quota by default.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-observer';
+UPDATE membership_plan SET name = 'Angel Membership - Co-invest', description = 'Angel-investor and co-investment rights with a 20,000 platform quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-lead';
+UPDATE membership_plan SET name = 'Angel Membership - Partner', description = 'Angel-investor, co-investment, and lead-investment rights with a 100,000 platform quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-partner';
+
+UPDATE membership_plan_version SET title = 'Angel Membership - Launch', description = 'Entry angel membership: investor qualification only, no gift quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-observer-v1';
+UPDATE membership_plan_version SET title = 'Angel Membership - Co-invest', description = 'Co-investment rights plus a 20,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-lead-v1';
+UPDATE membership_plan_version SET title = 'Angel Membership - Partner', description = 'Lead-investment rights plus a 100,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-angel-partner-v1';
+
+UPDATE membership_qualification_definition SET name = 'Angel investor qualification', description = 'Right to participate as an angel investor in platform-hosted rounds.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_investor_qualification';
+UPDATE membership_qualification_definition SET name = 'Co-investment right', description = 'Right to co-invest alongside the platform lead investor.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_co_invest_right';
+UPDATE membership_qualification_definition SET name = 'Lead-investment right', description = 'Right to initiate and lead a platform-hosted investment round.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_lead_invest_right';
+UPDATE membership_qualification_definition SET name = 'Enterprise workspace administration', description = 'Organization owners can administer members, seats, and billing contacts.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_workspace_admin';
+UPDATE membership_qualification_definition SET name = 'Single sign-on (SSO)', description = 'Organization members can sign in through the organization identity provider.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_sso';
+UPDATE membership_qualification_definition SET name = 'Enterprise invoicing', description = 'Organization purchases are eligible for consolidated enterprise invoicing.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_invoice';
+UPDATE membership_qualification_definition SET name = 'Audit log export', description = 'Organization administrators can export the subscription and seat audit trail.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_audit_log';
+UPDATE membership_qualification_definition SET name = 'Dedicated success manager', description = 'A named success manager handles the organization account and escalations.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_dedicated_support';
+
+UPDATE membership_package_group SET name = 'Angel annual', description = 'Renews yearly and keeps the qualification active', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-annual';
+UPDATE membership_package_group SET name = 'Angel single payment', description = 'One-year validity, no auto-renewal', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-once';
+
+UPDATE membership_package SET name = 'Angel Launch - Annual', description = 'Angel-investor qualification, renews yearly, no gift quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-observer-annual';
+UPDATE membership_package SET name = 'Angel Launch - Single payment', description = 'Angel-investor qualification for one year, no gift quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-observer-once';
+UPDATE membership_package SET name = 'Angel Co-invest - Annual', description = 'Investor + co-investment rights, renews yearly, 20,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-lead-annual';
+UPDATE membership_package SET name = 'Angel Co-invest - Single payment', description = 'Investor + co-investment rights for one year, 20,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-lead-once';
+UPDATE membership_package SET name = 'Angel Partner - Annual', description = 'Investor + co-investment + lead rights, renews yearly, 100,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-partner-annual';
+UPDATE membership_package SET name = 'Angel Partner - Single payment', description = 'Investor + co-investment + lead rights for one year, 100,000 quota gift.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-partner-once';

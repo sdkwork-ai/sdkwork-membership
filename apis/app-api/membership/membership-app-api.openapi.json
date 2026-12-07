@@ -4640,9 +4640,10 @@
         "type": "string",
         "enum": [
           "personal",
-          "team"
+          "team",
+          "angel"
         ],
-        "description": "Catalog audience. `personal` plans serve a single user; `team` plans serve an organization with licensed seats. The catalog reads default to `personal` so the personal token-plan surface keeps its exact behaviour."
+        "description": "Catalog audience. `personal` plans serve a single user; `team` plans serve an organization with licensed seats; `angel` plans sell an angel-investor qualification to a single user. The catalog reads default to `personal` so the personal token-plan surface keeps its exact behaviour."
       },
       "MembershipPriceUnit": {
         "type": "string",
@@ -4897,9 +4898,10 @@
         "type": "string",
         "enum": [
           "token",
-          "community"
+          "community",
+          "investment"
         ],
-        "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans. The vocabulary is extensible via migration."
+        "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans; `investment` covers angel-investor qualification plans. The vocabulary is extensible via migration."
       }
     }
   }

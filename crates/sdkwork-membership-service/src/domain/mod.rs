@@ -38,11 +38,13 @@ impl std::fmt::Display for MembershipCategory {
 }
 
 /// Catalog audience: `personal` plans serve one user, `team` plans serve an
-/// organization and license seats.
+/// organization and license seats, and `angel` plans sell an angel-investor
+/// qualification to one user (never a compute membership).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MembershipAudience {
     Personal,
     Team,
+    Angel,
 }
 
 impl MembershipAudience {
@@ -50,6 +52,7 @@ impl MembershipAudience {
         match self {
             Self::Personal => "personal",
             Self::Team => "team",
+            Self::Angel => "angel",
         }
     }
 
@@ -57,8 +60,9 @@ impl MembershipAudience {
         match value.trim().to_ascii_lowercase().as_str() {
             "personal" => Ok(Self::Personal),
             "team" => Ok(Self::Team),
+            "angel" => Ok(Self::Angel),
             _ => Err(CommerceServiceError::validation(
-                "membership audience must be personal or team",
+                "membership audience must be personal, team, or angel",
             )),
         }
     }
