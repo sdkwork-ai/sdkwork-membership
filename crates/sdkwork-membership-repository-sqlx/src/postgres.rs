@@ -4,8 +4,7 @@ use std::sync::Arc;
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_directory_repository_sqlx::{
     organization_capability, IamDirectoryError, IamOrganizationDirectory,
-    IamOrganizationMemberQuery,
-    SqlxIamOrganizationDirectory,
+    IamOrganizationMemberQuery, SqlxIamOrganizationDirectory,
 };
 use sdkwork_utils_rust::{SdkWorkCommandData, SdkWorkPageData};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -22,44 +21,43 @@ use crate::purchase_refund::{
 use crate::read_model::is_missing_postgres_read_model;
 use crate::shared::{
     build_package_group_from_packages, current_timestamp_string, decimal_string,
-    escape_like_pattern, map_membership_package_record, paid_membership_purchase_submit_command,
-    normalize_catalog_audience, parse_coupon_subscription_quota_policy, parse_points_amount,
-    plan_code_from_rank, plan_rank_from_code, privilege_usage_from_benefits, resolve_catalog_scope,
-    resolve_membership_purchase_binding, stable_membership_i64_id, subscription_quota_day_bounds,
-    validate_coupon_subscription_quota_contract, validate_membership_purchase_action,
-    CurrentMembershipSnapshot, MembershipPurchaseBinding, MembershipPurchasePersistenceMode,
-    ParsedMembershipPackage, StoredMembershipPlan, DEFAULT_CATALOG_ORGANIZATION_ID,
-    DEFAULT_CATALOG_TENANT_ID, POINTS_ASSET_CODE, POINTS_CURRENCY_CODE,
+    escape_like_pattern, map_membership_package_record, normalize_catalog_audience,
+    paid_membership_purchase_submit_command, parse_coupon_subscription_quota_policy,
+    parse_points_amount, plan_code_from_rank, plan_rank_from_code, privilege_usage_from_benefits,
+    resolve_catalog_scope, resolve_membership_purchase_binding, stable_membership_i64_id,
+    subscription_quota_day_bounds, validate_coupon_subscription_quota_contract,
+    validate_membership_purchase_action, CurrentMembershipSnapshot, MembershipPurchaseBinding,
+    MembershipPurchasePersistenceMode, ParsedMembershipPackage, StoredMembershipPlan,
+    DEFAULT_CATALOG_ORGANIZATION_ID, DEFAULT_CATALOG_TENANT_ID, POINTS_ASSET_CODE,
+    POINTS_CURRENCY_CODE,
 };
 use crate::{
     default_billing_cycle_for_duration, is_valid_membership_billing_cycle,
-    is_valid_membership_seat_policy, plan_audience_change_conflicts,
-    AdminMembershipEntitlementItem, AdminMembershipFuture, AdminMembershipMemberItem,
-    AdminMembershipPackageGroupItem, AdminMembershipPackageItem, AdminMembershipPlanItem,
-    AdminMembershipQualificationItem,
-    AdminMembershipStore, AdminTeamSubscriptionItem, AppMembershipBenefitItem,
-    AdminAssignTeamSeatCommand, AdminMembershipSubject, AdminReconcileTeamSeatsCommand,
-    AdminReleaseTeamSeatCommand, AdminTeamSeatItem, AdminUpdateTeamSeatPolicyCommand,
-    ListAdminTeamSeatsQuery,
-    AdminAllocateTeamSeatsCommand, AllocateTeamSeatsCommand,
-    AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
-    AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipListQuery,
-    AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPlanItem,
-    AppMembershipPointsBalanceResponse, AppMembershipPointsHistoryItem,
-    AppMembershipPointsHistoryQuery, AppMembershipPrivilegeUsageResponse,
-    AppMembershipPurchaseOutcome, AppMembershipReadFuture, AppMembershipResult,
-    AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope,
-    AssignTeamSeatCommand, BindTeamSubscriptionCommand, ConsumeSubscriptionQuotaCommand,
-    CouponSubscriptionFulfillmentOutcome, CreateAdminMembershipPackageCommand,
-    CreateAdminMembershipPackageGroupCommand, CreateAdminMembershipPlanCommand,
-    DeleteAdminMembershipPackageCommand, DeleteAdminMembershipPackageGroupCommand,
-    DeleteAdminMembershipPlanCommand, FeatureAccessCheckOutcome, FeatureAccessCheckQuery,
-    FulfillMembershipPurchaseCommand, FulfillMembershipPurchaseOutcome,
-    FulfillPaidMembershipPurchaseCommand, GrantCouponSubscriptionCommand,
-    ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
-    ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
-    ListAdminMembershipPlansQuery, ListAdminTeamSubscriptionsQuery,
-    MembershipLifecycleSweepOutcome, RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
+    is_valid_membership_seat_policy, plan_audience_change_conflicts, AdminAllocateTeamSeatsCommand,
+    AdminAssignTeamSeatCommand, AdminMembershipEntitlementItem, AdminMembershipFuture,
+    AdminMembershipMemberItem, AdminMembershipPackageGroupItem, AdminMembershipPackageItem,
+    AdminMembershipPlanItem, AdminMembershipQualificationItem, AdminMembershipStore,
+    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminTeamSeatItem, AdminTeamSubscriptionItem, AdminUpdateTeamSeatPolicyCommand,
+    AllocateTeamSeatsCommand, AppMembershipBenefitItem, AppMembershipCommandFuture,
+    AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse,
+    AppMembershipInfoResponse, AppMembershipListQuery, AppMembershipPackageGroupItem,
+    AppMembershipPackageItem, AppMembershipPlanItem, AppMembershipPointsBalanceResponse,
+    AppMembershipPointsHistoryItem, AppMembershipPointsHistoryQuery,
+    AppMembershipPrivilegeUsageResponse, AppMembershipPurchaseOutcome, AppMembershipReadFuture,
+    AppMembershipResult, AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject,
+    AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
+    ConsumeSubscriptionQuotaCommand, CouponSubscriptionFulfillmentOutcome,
+    CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
+    CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
+    DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
+    FeatureAccessCheckOutcome, FeatureAccessCheckQuery, FulfillMembershipPurchaseCommand,
+    FulfillMembershipPurchaseOutcome, FulfillPaidMembershipPurchaseCommand,
+    GrantCouponSubscriptionCommand, ListAdminMembershipEntitlementsQuery,
+    ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
+    ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery,
+    ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome,
+    RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
     RetrieveAdminMembershipMemberQuery, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
     SubscriptionQuotaConsumptionOutcome, SubscriptionQuotaRechargeFuture,
     SubscriptionQuotaRechargeOutcome, TeamSeatAssignment, TeamSeatReconciliation, TeamSeatsQuery,
@@ -2904,11 +2902,11 @@ async fn replace_admin_plan_qualifications(
 
     for (index, qualification) in qualifications.iter().enumerate() {
         let qualification_code = admin_qualification_code(qualification, index + 1);
-        let qualification_id = format!("qualification-definition-{}", storage_key(&qualification_code));
-        let qualification_type = qualification
-            .qualification_type
-            .trim()
-            .to_ascii_lowercase();
+        let qualification_id = format!(
+            "qualification-definition-{}",
+            storage_key(&qualification_code)
+        );
+        let qualification_type = qualification.qualification_type.trim().to_ascii_lowercase();
         let qualification_type = if matches!(
             qualification_type.as_str(),
             "investor" | "enterprise" | "membership" | "service"
@@ -2951,10 +2949,7 @@ async fn replace_admin_plan_qualifications(
         .await
         .map_err(|error| store_error("failed to upsert qualification definition", error))?;
 
-        let plan_qualification_id = format!(
-            "{plan_version_id}-qualification-{}",
-            index + 1
-        );
+        let plan_qualification_id = format!("{plan_version_id}-qualification-{}", index + 1);
         sqlx::query(
             r#"
             INSERT INTO membership_plan_qualification
@@ -7525,13 +7520,9 @@ async fn allocate_admin_team_seats(
     command: AdminAllocateTeamSeatsCommand,
 ) -> AppMembershipResult<Vec<AdminTeamSeatItem>> {
     let scope = admin_team_scope(&command.subject, &command.organization_id)?;
-    let granted = allocate_seats_for_scope(
-        pool,
-        organization_directory,
-        scope,
-        &command.requested_at,
-    )
-    .await?;
+    let granted =
+        allocate_seats_for_scope(pool, organization_directory, scope, &command.requested_at)
+            .await?;
     Ok(granted
         .into_iter()
         .map(|(assignment, display_name)| AdminTeamSeatItem {
@@ -7554,9 +7545,13 @@ async fn allocate_team_seats(
     organization_directory: &dyn IamOrganizationDirectory,
     command: AllocateTeamSeatsCommand,
 ) -> AppMembershipResult<Vec<TeamSeatAssignment>> {
-    let granted =
-        allocate_seats_for_scope(pool, organization_directory, command.scope, &command.requested_at)
-            .await?;
+    let granted = allocate_seats_for_scope(
+        pool,
+        organization_directory,
+        command.scope,
+        &command.requested_at,
+    )
+    .await?;
     Ok(granted
         .into_iter()
         .map(|(assignment, _display_name)| assignment)
@@ -7630,7 +7625,10 @@ async fn allocate_seats_for_scope(
             )
             .await
             .map_err(|error| {
-                directory_error("failed to list active organization members for seat allocation", error)
+                directory_error(
+                    "failed to list active organization members for seat allocation",
+                    error,
+                )
             })?;
         if members.is_empty() {
             break;
@@ -7666,10 +7664,7 @@ async fn allocate_seats_for_scope(
 }
 
 /// Builds the IAM directory member page query used by seat allocation.
-fn sqlx_iam_member_query(
-    offset: i64,
-    limit: i64,
-) -> IamOrganizationMemberQuery {
+fn sqlx_iam_member_query(offset: i64, limit: i64) -> IamOrganizationMemberQuery {
     IamOrganizationMemberQuery {
         q: None,
         offset,

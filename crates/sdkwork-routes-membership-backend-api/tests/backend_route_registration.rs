@@ -212,7 +212,11 @@ fn admin_team_seat_handlers_scope_by_request_and_principal() {
             handler.contains("require_admin_organization_id("),
             "{handler_name} must require an explicit organization id",
         );
-        for forbidden in ["x-sdkwork-organization-id", "x-organization-id", "x-tenant-id"] {
+        for forbidden in [
+            "x-sdkwork-organization-id",
+            "x-organization-id",
+            "x-tenant-id",
+        ] {
             assert!(
                 !handler.contains(forbidden),
                 "{handler_name} must not read the {forbidden} header",

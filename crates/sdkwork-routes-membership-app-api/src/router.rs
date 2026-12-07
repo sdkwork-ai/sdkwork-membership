@@ -27,12 +27,12 @@ use sdkwork_membership_repository_sqlx::shared::{
 };
 use sdkwork_membership_repository_sqlx::{
     is_valid_membership_audience, is_valid_membership_category, is_valid_membership_seat_policy,
-    AppMembershipEntityIdGenerator, AppMembershipListQuery, AppMembershipPointsHistoryQuery,
-    AppMembershipPurchaseOutcome, AppMembershipResult, AppMembershipStore, AppMembershipSubject,
-    AllocateTeamSeatsCommand, AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
-    FeatureAccessCheckQuery, PostgresCommerceMembershipStore, ReconcileTeamSeatsCommand,
-    RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand, TeamSeatsQuery, TeamSubscriptionQuery,
-    UpdateTeamSeatPolicyCommand,
+    AllocateTeamSeatsCommand, AppMembershipEntityIdGenerator, AppMembershipListQuery,
+    AppMembershipPointsHistoryQuery, AppMembershipPurchaseOutcome, AppMembershipResult,
+    AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope, AssignTeamSeatCommand,
+    BindTeamSubscriptionCommand, FeatureAccessCheckQuery, PostgresCommerceMembershipStore,
+    ReconcileTeamSeatsCommand, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
+    TeamSeatsQuery, TeamSubscriptionQuery, UpdateTeamSeatPolicyCommand,
 };
 use sdkwork_web_core::WebRequestContext;
 

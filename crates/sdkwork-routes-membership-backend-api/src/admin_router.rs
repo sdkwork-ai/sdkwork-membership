@@ -19,6 +19,7 @@ use crate::response::{
     finish_api_created, finish_api_json, finish_api_no_content, ApiProblem, ItemEnvelope,
 };
 use crate::subject::numeric_runtime_subject_from_context;
+use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_membership_repository_sqlx::shared::{
     current_timestamp_string, normalize_optional_text,
 };
@@ -26,12 +27,11 @@ use sdkwork_membership_repository_sqlx::{
     admin_membership_catalog_meta, default_billing_cycle_for_duration,
     is_valid_membership_audience, is_valid_membership_billing_cycle, is_valid_membership_category,
     is_valid_membership_purchase_model, is_valid_membership_qualification_type,
+    is_valid_membership_seat_policy, AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand,
     AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
     AdminMembershipPlanMutation, AdminMembershipQualificationItem, AdminMembershipStore,
-    AdminMembershipSubject, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
-    is_valid_membership_seat_policy, AdminAssignTeamSeatCommand, AdminReconcileTeamSeatsCommand,
-    AdminReleaseTeamSeatCommand, AdminUpdateTeamSeatPolicyCommand,
-    AdminAllocateTeamSeatsCommand,
+    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminUpdateTeamSeatPolicyCommand, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
     CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
     CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
     DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
@@ -43,7 +43,6 @@ use sdkwork_membership_repository_sqlx::{
     UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
     UpdateAdminMembershipPlanCommand,
 };
-use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_utils_rust::{MAX_LIST_PAGE, MAX_LIST_PAGE_SIZE};
 use sdkwork_web_core::WebRequestContext;
 
@@ -966,7 +965,11 @@ async fn list_team_seats(
                 .list_admin_team_seats(ListAdminTeamSeatsQuery {
                     subject,
                     organization_id,
-                    q: normalize_optional_bounded_text(params.q.as_deref(), "seat q", MAX_CODE_LEN)?,
+                    q: normalize_optional_bounded_text(
+                        params.q.as_deref(),
+                        "seat q",
+                        MAX_CODE_LEN,
+                    )?,
                     page: normalize_list_page(params.page)?,
                     page_size: normalize_list_page_size(params.page_size)?,
                 })
@@ -988,8 +991,7 @@ async fn assign_team_seat(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let request =
-                parse_body::<AdminTeamSeatAssignRequest>(&body, "membership team seat")?;
+            let request = parse_body::<AdminTeamSeatAssignRequest>(&body, "membership team seat")?;
             let organization_id =
                 require_admin_organization_id(request.organization_id.as_deref())?;
             let user_id = normalize_path_id(
@@ -1023,8 +1025,7 @@ async fn release_team_seat(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let organization_id =
-                require_admin_organization_id(params.organization_id.as_deref())?;
+            let organization_id = require_admin_organization_id(params.organization_id.as_deref())?;
             let user_id = normalize_path_id(&user_id, "membership team seat user id")?;
             state
                 .store
@@ -1052,7 +1053,8 @@ async fn update_team_seat_policy(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let request = parse_body::<AdminTeamSeatPolicyRequest>(&body, "membership team seat policy")?;
+            let request =
+                parse_body::<AdminTeamSeatPolicyRequest>(&body, "membership team seat policy")?;
             let organization_id =
                 require_admin_organization_id(request.organization_id.as_deref())?;
             let seat_policy = normalize_seat_policy(request.seat_policy.as_deref())?;
@@ -1083,8 +1085,10 @@ async fn reconcile_team_seats(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let request =
-                parse_body::<AdminTeamSeatsReconcileRequest>(&body, "membership team seat reconcile")?;
+            let request = parse_body::<AdminTeamSeatsReconcileRequest>(
+                &body,
+                "membership team seat reconcile",
+            )?;
             let organization_id =
                 require_admin_organization_id(request.organization_id.as_deref())?;
             let outcome = state
@@ -1112,8 +1116,10 @@ async fn allocate_team_seats(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let request =
-                parse_body::<AdminTeamSeatsReconcileRequest>(&body, "membership team seat allocate")?;
+            let request = parse_body::<AdminTeamSeatsReconcileRequest>(
+                &body,
+                "membership team seat allocate",
+            )?;
             let organization_id =
                 require_admin_organization_id(request.organization_id.as_deref())?;
             let granted = state
@@ -1158,7 +1164,10 @@ fn normalize_seat_policy(value: Option<&str>) -> Result<String, ApiProblem> {
 /// `seat_management_forbidden`, ...) stays in the problem message prefix, which
 /// is what the backend consoles already surface for catalog failures.
 fn map_admin_team_seat_error(error: CommerceServiceError) -> ApiProblem {
-    ApiProblem::from_service("membership organization seat operation is unavailable", error)
+    ApiProblem::from_service(
+        "membership organization seat operation is unavailable",
+        error,
+    )
 }
 
 fn parse_body<T>(body: &[u8], entity_name: &str) -> Result<T, ApiProblem>
@@ -1871,7 +1880,12 @@ mod tests {
             "flex_overflow",
             normalize_seat_policy(Some(" flex_overflow ")).expect("flex policy")
         );
-        for rejected in [None, Some(""), Some("unlimited"), Some("strict; DROP TABLE")] {
+        for rejected in [
+            None,
+            Some(""),
+            Some("unlimited"),
+            Some("strict; DROP TABLE"),
+        ] {
             assert!(
                 normalize_seat_policy(rejected).is_err(),
                 "{rejected:?} must be rejected",

@@ -56,7 +56,11 @@ struct FakeDirectory {
 }
 
 fn not_supported<T: 'static + Send>() -> IamDirectoryFuture<'static, T> {
-    Box::pin(async move { Err(IamDirectoryError::new("not supported by the test directory")) })
+    Box::pin(async move {
+        Err(IamDirectoryError::new(
+            "not supported by the test directory",
+        ))
+    })
 }
 
 impl IamOrganizationDirectory for FakeDirectory {
@@ -169,7 +173,10 @@ impl IamOrganizationDirectory for FakeDirectory {
     }
 }
 
-async fn isolated_store(members: &[&str], allows: bool) -> (PgPool, PostgresCommerceMembershipStore) {
+async fn isolated_store(
+    members: &[&str],
+    allows: bool,
+) -> (PgPool, PostgresCommerceMembershipStore) {
     let url = database_url();
     let sequence = SCHEMA_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let schema = format!("membership_team_app_{}_{}", std::process::id(), sequence);
@@ -211,7 +218,8 @@ async fn isolated_store(members: &[&str], allows: bool) -> (PgPool, PostgresComm
         members: Mutex::new(members.iter().map(|value| (*value).to_owned()).collect()),
         allows,
     });
-    let store = PostgresCommerceMembershipStore::with_organization_directory(pool.clone(), directory);
+    let store =
+        PostgresCommerceMembershipStore::with_organization_directory(pool.clone(), directory);
     (pool, store)
 }
 

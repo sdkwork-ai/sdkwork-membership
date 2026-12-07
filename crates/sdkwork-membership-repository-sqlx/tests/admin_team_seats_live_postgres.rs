@@ -22,9 +22,9 @@ use sdkwork_iam_directory_repository_sqlx::{
     IamOrganizationMemberRecord, IamOrganizationRecord,
 };
 use sdkwork_membership_repository_sqlx::{
-    AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand, AdminMembershipStore, AdminMembershipSubject,
-    AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand, AdminUpdateTeamSeatPolicyCommand,
-    ListAdminTeamSeatsQuery, PostgresCommerceMembershipStore,
+    AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand, AdminMembershipStore,
+    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminUpdateTeamSeatPolicyCommand, ListAdminTeamSeatsQuery, PostgresCommerceMembershipStore,
 };
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{postgres::PgConnectOptions, PgPool};
@@ -67,7 +67,11 @@ impl FakeDirectory {
 }
 
 fn not_supported<T: 'static + Send>() -> IamDirectoryFuture<'static, T> {
-    Box::pin(async move { Err(IamDirectoryError::new("not supported by the test directory")) })
+    Box::pin(async move {
+        Err(IamDirectoryError::new(
+            "not supported by the test directory",
+        ))
+    })
 }
 
 impl IamOrganizationDirectory for FakeDirectory {
@@ -549,7 +553,7 @@ async fn admin_reconcile_revokes_departed_members() {
         })
         .await
         .expect("reconcile seats again");
-   assert_eq!(0, again.revoked_count);
+    assert_eq!(0, again.revoked_count);
 }
 
 /// `auto_assign_seat` was previously stored and never acted on, so an
@@ -599,6 +603,10 @@ async fn admin_seat_allocation_fills_free_seats_and_stops_at_capacity() {
     assert_eq!(3, page.items.len());
     // Every licensed member is an actual organization member.
     for item in &page.items {
-        assert!(members.contains(&item.user_id), "unexpected seat holder {}", item.user_id);
+        assert!(
+            members.contains(&item.user_id),
+            "unexpected seat holder {}",
+            item.user_id
+        );
     }
 }

@@ -225,9 +225,7 @@ pub(crate) fn validate_membership_purchase_action(
 
 #[cfg(test)]
 mod angel_audience_tests {
-    use super::{
-        normalize_catalog_audience, validate_membership_purchase_action,
-    };
+    use super::{normalize_catalog_audience, validate_membership_purchase_action};
 
     #[test]
     fn catalog_audience_keeps_the_three_declared_values() {
@@ -244,15 +242,10 @@ mod angel_audience_tests {
     fn renew_and_upgrade_stay_inside_one_audience() {
         // Renewing an angel subscription is valid only against the angel
         // audience at the same rank.
-        assert!(validate_membership_purchase_action(
-            "renew",
-            true,
-            11,
-            Some("angel"),
-            11,
-            "angel",
-        )
-        .is_ok());
+        assert!(
+            validate_membership_purchase_action("renew", true, 11, Some("angel"), 11, "angel",)
+                .is_ok()
+        );
         assert!(validate_membership_purchase_action(
             "renew",
             true,
@@ -290,11 +283,7 @@ mod angel_audience_tests {
 /// models and fulfillment, so only the three declared audiences survive and
 /// everything else is still treated as the historical `personal` default.
 pub(crate) fn normalize_catalog_audience(value: Option<&str>) -> String {
-    match value
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("team") => "team".to_owned(),
         Some("angel") => "angel".to_owned(),
         _ => "personal".to_owned(),
