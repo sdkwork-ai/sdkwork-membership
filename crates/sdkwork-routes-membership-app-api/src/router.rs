@@ -292,6 +292,10 @@ fn app_membership_router_with_state(
             "/app/v3/api/memberships/packages/{packageId}",
             get(fetch_package),
         )
+        .route(
+            "/app/v3/api/memberships/angel_program",
+            get(fetch_angel_program),
+        )
         .route("/app/v3/api/memberships/purchases", post(purchase))
         .route("/app/v3/api/memberships/purchases/renew", post(renew))
         .route("/app/v3/api/memberships/purchases/upgrade", post(upgrade))
@@ -604,6 +608,35 @@ async fn fetch_package(
                     ApiProblem::from_service("membership package read model is unavailable", e)
                 })?
                 .ok_or_else(|| ApiProblem::not_found("membership package was not found"))?;
+            Ok(item_envelope(item))
+        }
+        .await,
+    )
+}
+
+/// Public angel-membership program read (switch, cap, remaining places).
+///
+/// The purchase surface needs this before sign-in to decide whether the angel
+/// tab exists at all, so it resolves the catalog scope exactly like the other
+/// anonymous catalog reads.
+async fn fetch_angel_program(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let catalog_subject = resolve_catalog_subject(&ctx)?;
+            let item = state
+                .store
+                .load_angel_program(catalog_subject)
+                .await
+                .map_err(|e| {
+                    ApiProblem::from_service(
+                        "membership angel program read model is unavailable",
+                        e,
+                    )
+                })?;
             Ok(item_envelope(item))
         }
         .await,

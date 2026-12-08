@@ -1,7 +1,7 @@
-import { Building2, UserRound } from "lucide-react";
+import { Award, Building2, UserRound } from "lucide-react";
 
 /** Which subscription audience the catalog page presents. */
-export type SdkworkSubscriptionAudience = "personal" | "team";
+export type SdkworkSubscriptionAudience = "personal" | "team" | "angel";
 
 /** Optional copy overrides for the audience switch. */
 export interface SdkworkSubscriptionAudienceLabels {
@@ -11,6 +11,8 @@ export interface SdkworkSubscriptionAudienceLabels {
   personal?: string;
   /** Team tab label. */
   team?: string;
+  /** Angel tab label. */
+  angel?: string;
 }
 
 export interface SdkworkSubscriptionAudienceTabsProps {
@@ -19,26 +21,37 @@ export interface SdkworkSubscriptionAudienceTabsProps {
   onChange: (audience: SdkworkSubscriptionAudience) => void;
   /** Localized lookup: key plus default copy. */
   translate: (key: string, defaultValue: string) => string;
+  /**
+   * Audiences to render, in order. The page derives this from the capabilities
+   * it was given: a page without a team port keeps one personal tab, and the
+   * angel tab only appears when the tenant's angel program is enabled.
+   */
+  audiences?: readonly SdkworkSubscriptionAudience[];
 }
 
-const AUDIENCES: readonly SdkworkSubscriptionAudience[] = ["personal", "team"];
+const DEFAULT_AUDIENCES: readonly SdkworkSubscriptionAudience[] = ["personal", "team"];
+
+const AUDIENCE_ICONS = {
+  angel: Award,
+  personal: UserRound,
+  team: Building2,
+} as const;
 
 /**
  * Top-level audience switch for the subscription catalog page.
  *
- * The switch only renders when the host supplies a team capability, so a page
- * without a team port keeps today's personal-only catalog.
- *
  * Layout is intrinsic: the strip is an `inline-flex` row with one gap unit
- * between the two tabs, and each tab keeps its icon and label on a single line
- * (`shrink-0` + `whitespace-nowrap`). Nothing stretches the pill across the
- * viewport, so the two labels never collide even in a 320px-wide dark shell.
+ * between tabs, and each tab keeps its icon and label on a single line
+ * (`shrink-0` + `whitespace-nowrap`). Nothing stretches the strip across the
+ * viewport, so three labels still fit on a narrow dark shell.
  *
- * @param props - active audience, copy overrides, change handler, and lookup.
+ * @param props - active audience, copy overrides, change handler, lookup, and
+ * the audiences to render.
  * @returns the audience tab strip.
  */
 export function SdkworkSubscriptionAudienceTabs({
   active,
+  audiences = DEFAULT_AUDIENCES,
   labels,
   onChange,
   translate,
@@ -47,16 +60,18 @@ export function SdkworkSubscriptionAudienceTabs({
     <div className="flex w-full min-w-0 justify-center">
       <div
         aria-label={labels?.label ?? translate("token_plan.audience.label", "订阅类型")}
-        className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-white/5"
+        className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-white/5"
         data-token-plan-audience-tabs
         role="tablist"
       >
-        {AUDIENCES.map((audience) => {
+        {audiences.map((audience) => {
           const isActive = audience === active;
-          const Icon = audience === "personal" ? UserRound : Building2;
+          const Icon = AUDIENCE_ICONS[audience];
           const label = audience === "personal"
             ? labels?.personal ?? translate("token_plan.audience.personal", "个人订阅")
-            : labels?.team ?? translate("token_plan.audience.team", "团队订阅");
+            : audience === "team"
+              ? labels?.team ?? translate("token_plan.audience.team", "团队订阅")
+              : labels?.angel ?? translate("token_plan.audience.angel", "天使会员");
           return (
             <button
               aria-selected={isActive}

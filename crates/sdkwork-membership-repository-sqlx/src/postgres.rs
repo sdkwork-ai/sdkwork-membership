@@ -34,37 +34,37 @@ use crate::shared::{
 use crate::{
     default_billing_cycle_for_duration, is_valid_membership_billing_cycle,
     is_valid_membership_seat_policy, plan_audience_change_conflicts, AdminAllocateTeamSeatsCommand,
-    AdminAssignTeamSeatCommand, AdminMembershipEntitlementItem, AdminMembershipFuture,
-    AdminMembershipMemberItem, AdminMembershipPackageGroupItem, AdminMembershipPackageItem,
-    AdminMembershipPlanItem, AdminMembershipQualificationItem, AdminMembershipStore,
-    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
-    AdminTeamSeatItem, AdminTeamSubscriptionItem, AdminUpdateTeamSeatPolicyCommand,
-    AllocateTeamSeatsCommand, AppMembershipBenefitItem, AppMembershipCommandFuture,
-    AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse,
-    AppMembershipInfoResponse, AppMembershipListQuery, AppMembershipPackageGroupItem,
-    AppMembershipPackageItem, AppMembershipPlanItem, AppMembershipPointsBalanceResponse,
-    AppMembershipPointsHistoryItem, AppMembershipPointsHistoryQuery,
-    AppMembershipPrivilegeUsageResponse, AppMembershipPurchaseOutcome, AppMembershipReadFuture,
-    AppMembershipResult, AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject,
-    AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
-    ConsumeSubscriptionQuotaCommand, CouponSubscriptionFulfillmentOutcome,
-    CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
-    CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
-    DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
-    FeatureAccessCheckOutcome, FeatureAccessCheckQuery, FulfillMembershipPurchaseCommand,
-    FulfillMembershipPurchaseOutcome, FulfillPaidMembershipPurchaseCommand,
-    GrantCouponSubscriptionCommand, ListAdminMembershipEntitlementsQuery,
-    ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
-    ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery,
-    ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome,
-    RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
+    AdminAssignTeamSeatCommand, AdminMembershipAngelProgramItem, AdminMembershipEntitlementItem,
+    AdminMembershipFuture, AdminMembershipMemberItem, AdminMembershipPackageGroupItem,
+    AdminMembershipPackageItem, AdminMembershipPlanItem, AdminMembershipQualificationItem,
+    AdminMembershipStore, AdminMembershipSubject, AdminReconcileTeamSeatsCommand,
+    AdminReleaseTeamSeatCommand, AdminTeamSeatItem, AdminTeamSubscriptionItem,
+    AdminUpdateTeamSeatPolicyCommand, AllocateTeamSeatsCommand, AppMembershipAngelProgramItem,
+    AppMembershipBenefitItem, AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
+    AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipListQuery,
+    AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPlanItem,
+    AppMembershipPointsBalanceResponse, AppMembershipPointsHistoryItem,
+    AppMembershipPointsHistoryQuery, AppMembershipPrivilegeUsageResponse,
+    AppMembershipPurchaseOutcome, AppMembershipReadFuture, AppMembershipResult,
+    AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope,
+    AssignTeamSeatCommand, BindTeamSubscriptionCommand, ConsumeSubscriptionQuotaCommand,
+    CouponSubscriptionFulfillmentOutcome, CreateAdminMembershipPackageCommand,
+    CreateAdminMembershipPackageGroupCommand, CreateAdminMembershipPlanCommand,
+    DeleteAdminMembershipPackageCommand, DeleteAdminMembershipPackageGroupCommand,
+    DeleteAdminMembershipPlanCommand, FeatureAccessCheckOutcome, FeatureAccessCheckQuery,
+    FulfillMembershipPurchaseCommand, FulfillMembershipPurchaseOutcome,
+    FulfillPaidMembershipPurchaseCommand, GrantCouponSubscriptionCommand,
+    ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
+    ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
+    ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
+    MembershipLifecycleSweepOutcome, RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
     RetrieveAdminMembershipMemberQuery, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
     SubscriptionQuotaConsumptionOutcome, SubscriptionQuotaRechargeFuture,
     SubscriptionQuotaRechargeOutcome, TeamSeatAssignment, TeamSeatReconciliation, TeamSeatsQuery,
-    TeamSubscriptionOverview, TeamSubscriptionQuery, UpdateAdminMembershipMemberStatusCommand,
-    UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
-    UpdateAdminMembershipPlanCommand, UpdateTeamSeatPolicyCommand,
-    MEMBERSHIP_PURCHASE_ACTION_ADD_SEATS,
+    TeamSubscriptionOverview, TeamSubscriptionQuery, UpdateAdminMembershipAngelProgramCommand,
+    UpdateAdminMembershipMemberStatusCommand, UpdateAdminMembershipPackageCommand,
+    UpdateAdminMembershipPackageGroupCommand, UpdateAdminMembershipPlanCommand,
+    UpdateTeamSeatPolicyCommand, MEMBERSHIP_PURCHASE_ACTION_ADD_SEATS,
 };
 
 /// Benefit code the personal token plan uses for subscription points.
@@ -670,6 +670,13 @@ impl AppMembershipStore for PostgresCommerceMembershipStore {
         })
     }
 
+    fn load_angel_program<'a>(
+        &'a self,
+        catalog_subject: AppMembershipSubject,
+    ) -> AppMembershipReadFuture<'a, AppMembershipAngelProgramItem> {
+        Box::pin(async move { load_angel_program(&self.pool, catalog_subject).await })
+    }
+
     fn load_points_balance<'a>(
         &'a self,
         subject: Option<AppMembershipSubject>,
@@ -945,6 +952,20 @@ impl AdminMembershipStore for PostgresCommerceMembershipStore {
         command: DeleteAdminMembershipPackageGroupCommand,
     ) -> AdminMembershipFuture<'a, bool> {
         Box::pin(async move { delete_admin_membership_package_group(&self.pool, command).await })
+    }
+
+    fn load_admin_membership_angel_program<'a>(
+        &'a self,
+        subject: AdminMembershipSubject,
+    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem> {
+        Box::pin(async move { load_admin_angel_program(&self.pool, subject).await })
+    }
+
+    fn update_admin_membership_angel_program<'a>(
+        &'a self,
+        command: UpdateAdminMembershipAngelProgramCommand,
+    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem> {
+        Box::pin(async move { update_admin_angel_program(&self.pool, command).await })
     }
 
     fn create_admin_membership_package<'a>(
@@ -4201,6 +4222,215 @@ async fn load_package_group_by_id(
     )))
 }
 
+/// Stored angel-membership program settings for one tenant.
+///
+/// A tenant without a row reads as enabled with no headcount cap so the angel
+/// catalog keeps its pre-program behavior until an operator saves a setting.
+#[derive(Debug, Clone)]
+struct AngelProgramSettings {
+    enabled: bool,
+    max_members: i64,
+    updated_at: String,
+}
+
+impl Default for AngelProgramSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_members: 0,
+            updated_at: String::new(),
+        }
+    }
+}
+
+async fn load_angel_program_settings<'e, E>(
+    executor: E,
+    tenant_id: i64,
+) -> AppMembershipResult<AngelProgramSettings>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let row = sqlx::query(
+        r#"
+        SELECT
+            enabled,
+            CAST(COALESCE(max_members, 0) AS INTEGER) AS max_members,
+            CAST(updated_at AS TEXT) AS updated_at
+        FROM membership_angel_program
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = '0'
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .fetch_optional(executor)
+    .await
+    .map_err(sql_error)?;
+    let Some(row) = row else {
+        return Ok(AngelProgramSettings::default());
+    };
+    Ok(AngelProgramSettings {
+        enabled: row.try_get::<bool, _>("enabled").unwrap_or(true),
+        max_members: integer_cell(&row, "max_members"),
+        updated_at: string_cell(&row, "updated_at"),
+    })
+}
+
+/// Count distinct users whose non-expired angel subscription reserves a place.
+///
+/// `exclude_user_id` lets a renewal or upgrade by an existing angel member
+/// through when the program is otherwise full: the member already holds a
+/// place, so the purchase does not increase the headcount.
+async fn count_reserved_angel_members<'e, E>(
+    executor: E,
+    tenant_id: i64,
+    exclude_user_id: Option<i64>,
+) -> AppMembershipResult<i64>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let row = sqlx::query(
+        r#"
+        SELECT COUNT(DISTINCT ms.subject_id) AS member_count
+        FROM membership_subscription ms
+        INNER JOIN membership_plan p
+            ON p.id = ms.plan_id
+           AND p.tenant_id = ms.tenant_id
+        WHERE ms.tenant_id = CAST($1 AS TEXT)
+          AND COALESCE(p.audience, 'personal') = 'angel'
+          AND ms.status IN ('pending', 'pending_activation', 'active', 'grace_period')
+          AND ms.expires_at > CURRENT_TIMESTAMP
+          AND ($2::BIGINT IS NULL OR ms.subject_id <> CAST($2 AS TEXT))
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(exclude_user_id)
+    .fetch_one(executor)
+    .await
+    .map_err(sql_error)?;
+    Ok(integer_cell(&row, "member_count"))
+}
+
+fn build_app_angel_program_item(
+    enabled: bool,
+    max_members: i64,
+    member_count: i64,
+) -> AppMembershipAngelProgramItem {
+    AppMembershipAngelProgramItem {
+        enabled,
+        max_members,
+        member_count,
+        purchasable: enabled && (max_members == 0 || member_count < max_members),
+    }
+}
+
+fn build_admin_angel_program_item(
+    settings: &AngelProgramSettings,
+    member_count: i64,
+) -> AdminMembershipAngelProgramItem {
+    AdminMembershipAngelProgramItem {
+        enabled: settings.enabled,
+        max_members: settings.max_members,
+        member_count,
+        updated_at: settings.updated_at.clone(),
+    }
+}
+
+async fn load_angel_program(
+    pool: &PgPool,
+    subject: AppMembershipSubject,
+) -> AppMembershipResult<AppMembershipAngelProgramItem> {
+    let settings = load_angel_program_settings(pool, subject.tenant_id).await?;
+    let member_count = count_reserved_angel_members(pool, subject.tenant_id, None).await?;
+    Ok(build_app_angel_program_item(
+        settings.enabled,
+        settings.max_members,
+        member_count,
+    ))
+}
+
+async fn load_admin_angel_program(
+    pool: &PgPool,
+    subject: AdminMembershipSubject,
+) -> AppMembershipResult<AdminMembershipAngelProgramItem> {
+    let settings = load_angel_program_settings(pool, subject.tenant_id).await?;
+    let member_count = count_reserved_angel_members(pool, subject.tenant_id, None).await?;
+    Ok(build_admin_angel_program_item(&settings, member_count))
+}
+
+async fn update_admin_angel_program(
+    pool: &PgPool,
+    command: UpdateAdminMembershipAngelProgramCommand,
+) -> AppMembershipResult<AdminMembershipAngelProgramItem> {
+    let row = sqlx::query(
+        r#"
+        INSERT INTO membership_angel_program (
+            id, tenant_id, organization_id, enabled, max_members, version,
+            created_at, updated_at
+        )
+        VALUES (
+            $1, CAST($2 AS TEXT), '0', $3, $4, 0,
+            CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        )
+        ON CONFLICT (tenant_id, organization_id) DO UPDATE
+        SET enabled = EXCLUDED.enabled,
+            max_members = EXCLUDED.max_members,
+            version = membership_angel_program.version + 1,
+            updated_at = CURRENT_TIMESTAMP
+        RETURNING
+            enabled,
+            CAST(COALESCE(max_members, 0) AS INTEGER) AS max_members,
+            CAST(updated_at AS TEXT) AS updated_at
+        "#,
+    )
+    .bind(format!(
+        "membership-angel-program-{}",
+        command.subject.tenant_id
+    ))
+    .bind(command.subject.tenant_id)
+    .bind(command.enabled)
+    .bind(command.max_members)
+    .fetch_one(pool)
+    .await
+    .map_err(sql_error)?;
+    let settings = AngelProgramSettings {
+        enabled: row.try_get::<bool, _>("enabled").unwrap_or(true),
+        max_members: integer_cell(&row, "max_members"),
+        updated_at: string_cell(&row, "updated_at"),
+    };
+    let member_count = count_reserved_angel_members(pool, command.subject.tenant_id, None).await?;
+    Ok(build_admin_angel_program_item(&settings, member_count))
+}
+
+/// Enforce the tenant's angel-membership switch and headcount cap at purchase.
+///
+/// Runs inside the purchase transaction behind a tenant-scoped advisory lock so
+/// two concurrent angel purchases cannot both pass the headcount check and
+/// oversell the last place.
+async fn enforce_angel_program(
+    tx: &mut Transaction<'_, Postgres>,
+    subject: AppMembershipSubject,
+) -> AppMembershipResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext(CAST($1 AS TEXT)))")
+        .bind(subject.tenant_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| store_error("failed to lock angel membership program", error))?;
+    let settings = load_angel_program_settings(&mut **tx, subject.tenant_id).await?;
+    if !settings.enabled {
+        return Err(CommerceServiceError::conflict("angel_program_disabled"));
+    }
+    if settings.max_members > 0 {
+        let reserved =
+            count_reserved_angel_members(&mut **tx, subject.tenant_id, Some(subject.user_id))
+                .await?;
+        if reserved >= settings.max_members {
+            return Err(CommerceServiceError::conflict("angel_program_full"));
+        }
+    }
+    Ok(())
+}
+
 async fn load_points_balance(
     pool: &PgPool,
     subject: Option<AppMembershipSubject>,
@@ -4415,6 +4645,9 @@ async fn reserve_membership_purchase(
     let package =
         load_package_for_purchase(tx, tenant_id, organization_id, command.package_id).await?;
     let plan = load_plan_for_package(tx, &package).await?;
+    if plan.audience == "angel" {
+        enforce_angel_program(tx, command.subject).await?;
+    }
     let current =
         load_current_membership_for_validation(&mut **tx, command.subject, Some(&plan.audience))
             .await?;

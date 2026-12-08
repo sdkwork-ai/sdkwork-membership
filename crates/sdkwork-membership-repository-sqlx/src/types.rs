@@ -418,6 +418,34 @@ pub struct AppMembershipPackageGroupItem {
     pub packages: Vec<AppMembershipPackageItem>,
 }
 
+/// Public angel-membership program projection used by the purchase surface.
+///
+/// `max_members == 0` means no cap; `purchasable` folds the switch and the cap
+/// into the single answer a purchase page needs. The remaining places are
+/// `max_members - member_count` when a cap exists, so the wire stays free of
+/// nullable int64 fields.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppMembershipAngelProgramItem {
+    pub enabled: bool,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub max_members: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub member_count: i64,
+    pub purchasable: bool,
+}
+
+impl Default for AppMembershipAngelProgramItem {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_members: 0,
+            member_count: 0,
+            purchasable: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppMembershipPointsBalanceResponse {
@@ -668,6 +696,21 @@ pub struct AdminMembershipPackageGroupItem {
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub sort_weight: i64,
     pub status: String,
+}
+
+/// Tenant-scoped angel-membership program read model for operators.
+///
+/// `max_members == 0` means no headcount cap. `member_count` counts distinct
+/// users whose non-expired angel subscription reserves a place.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminMembershipAngelProgramItem {
+    pub enabled: bool,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub max_members: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub member_count: i64,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -1148,6 +1191,15 @@ pub struct UpdateAdminMembershipPackageGroupCommand {
     pub requested_at: String,
 }
 
+/// Update the tenant's angel-membership switch and headcount cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateAdminMembershipAngelProgramCommand {
+    pub subject: AdminMembershipSubject,
+    pub enabled: bool,
+    pub max_members: i64,
+    pub requested_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteAdminMembershipPackageGroupCommand {
     pub subject: AdminMembershipSubject,
@@ -1384,6 +1436,15 @@ pub trait AppMembershipStore {
         audience: String,
     ) -> AppMembershipReadFuture<'a, Option<AppMembershipPackageGroupItem>>;
 
+    /// Read the tenant's angel-membership program (switch, cap, headcount).
+    ///
+    /// A tenant without a program row reads as enabled with no cap, matching
+    /// the pre-program behavior where angel packages were always sellable.
+    fn load_angel_program<'a>(
+        &'a self,
+        catalog_subject: AppMembershipSubject,
+    ) -> AppMembershipReadFuture<'a, AppMembershipAngelProgramItem>;
+
     fn load_points_balance<'a>(
         &'a self,
         subject: Option<AppMembershipSubject>,
@@ -1560,6 +1621,16 @@ pub trait AdminMembershipStore {
         &'a self,
         command: DeleteAdminMembershipPackageGroupCommand,
     ) -> AdminMembershipFuture<'a, bool>;
+
+    fn load_admin_membership_angel_program<'a>(
+        &'a self,
+        subject: AdminMembershipSubject,
+    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem>;
+
+    fn update_admin_membership_angel_program<'a>(
+        &'a self,
+        command: UpdateAdminMembershipAngelProgramCommand,
+    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem>;
 
     fn create_admin_membership_package<'a>(
         &'a self,

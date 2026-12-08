@@ -6,6 +6,7 @@ export const APP_MEMBERSHIP_METHOD_TREE = {
       status: { retrieve: true },
     },
     plans: { list: true },
+    angelProgram: { retrieve: true },
     packageGroups: {
       list: true,
       retrieve: true,

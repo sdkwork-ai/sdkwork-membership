@@ -39,9 +39,9 @@ use sdkwork_membership_repository_sqlx::{
     ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
     ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
     PostgresCommerceMembershipStore, RetrieveAdminMembershipMemberQuery,
-    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
-    UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
-    UpdateAdminMembershipPlanCommand,
+    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipAngelProgramCommand,
+    UpdateAdminMembershipMemberStatusCommand, UpdateAdminMembershipPackageCommand,
+    UpdateAdminMembershipPackageGroupCommand, UpdateAdminMembershipPlanCommand,
 };
 use sdkwork_utils_rust::{MAX_LIST_PAGE, MAX_LIST_PAGE_SIZE};
 use sdkwork_web_core::WebRequestContext;
@@ -188,6 +188,19 @@ struct AdminMembershipPackageGroupMutationRequest {
     status: Option<String>,
 }
 
+/// Body of `PATCH /backend/v3/api/memberships/angel_program`.
+///
+/// `maxMembers = 0` means no headcount cap. `enabled` is required: the operator
+/// is making an explicit on/off decision, and a missing switch must not be read
+/// as "leave it on".
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminMembershipAngelProgramRequest {
+    enabled: Option<bool>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    max_members: Option<i64>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AdminMembershipMembershipStatusRequest {
@@ -269,6 +282,10 @@ pub fn admin_membership_router_with_store(
         .route(
             "/backend/v3/api/memberships/packages/{packageId}",
             put(update_package).delete(delete_package),
+        )
+        .route(
+            "/backend/v3/api/memberships/angel_program",
+            get(retrieve_angel_program).patch(update_angel_program),
         )
         .route("/backend/v3/api/memberships/members", get(list_memberships))
         .route(
@@ -768,6 +785,84 @@ async fn delete_package_group(
         }
         .await,
     )
+}
+
+async fn retrieve_angel_program(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let item = state
+                .store
+                .load_admin_membership_angel_program(subject)
+                .await
+                .map_err(|e| {
+                    ApiProblem::from_service(
+                        "membership angel program read model is unavailable",
+                        e,
+                    )
+                })?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+async fn update_angel_program(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request = parse_body::<AdminMembershipAngelProgramRequest>(
+                &body,
+                "membership angel program",
+            )?;
+            let (enabled, max_members) = normalize_angel_program_mutation(request)?;
+            let item = state
+                .store
+                .update_admin_membership_angel_program(UpdateAdminMembershipAngelProgramCommand {
+                    subject,
+                    enabled,
+                    max_members,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(|e| {
+                    ApiProblem::from_service(
+                        "membership angel program command store is unavailable",
+                        e,
+                    )
+                })?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+/// Normalize the angel program switch and headcount cap.
+///
+/// `maxMembers = 0` is the explicit "no cap" value. A negative cap is rejected
+/// rather than clamped so an operator typo cannot silently change the policy.
+fn normalize_angel_program_mutation(
+    request: AdminMembershipAngelProgramRequest,
+) -> Result<(bool, i64), ApiProblem> {
+    let enabled = request
+        .enabled
+        .ok_or_else(|| ApiProblem::bad_request("membership angel program enabled is required"))?;
+    let max_members = request.max_members.unwrap_or(0);
+    if max_members < 0 {
+        return Err(ApiProblem::bad_request(
+            "membership angel program maxMembers must be a non-negative integer",
+        ));
+    }
+    Ok((enabled, max_members))
 }
 
 async fn list_memberships(
@@ -1824,6 +1919,42 @@ mod tests {
                 "{rejected} must be rejected",
             );
         }
+    }
+
+    #[test]
+    fn angel_program_switch_requires_an_explicit_decision_and_rejects_a_negative_cap() {
+        assert_eq!(
+            (true, 0),
+            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+                enabled: Some(true),
+                max_members: None,
+            })
+            .expect("enabled without a cap"),
+        );
+        assert_eq!(
+            (false, 120),
+            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+                enabled: Some(false),
+                max_members: Some(120),
+            })
+            .expect("disabled with a cap"),
+        );
+        assert!(
+            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+                enabled: None,
+                max_members: Some(10),
+            })
+            .is_err(),
+            "a missing switch must not silently leave the program enabled",
+        );
+        assert!(
+            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+                enabled: Some(true),
+                max_members: Some(-1),
+            })
+            .is_err(),
+            "a negative cap must be rejected instead of clamped",
+        );
     }
 
     #[test]

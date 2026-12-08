@@ -2153,6 +2153,8 @@ dependencies = [
  "quick-xml",
  "rand_core 0.6.4",
  "reqwest",
+ "ring",
+ "rsa",
  "sdkwork-database-config",
  "sdkwork-database-sqlx",
  "sdkwork-iam-bootstrap",

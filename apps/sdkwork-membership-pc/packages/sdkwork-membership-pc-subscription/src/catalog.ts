@@ -130,3 +130,19 @@ export {
   type SdkworkSubscriptionMemberSummary,
 } from "./subscription-catalog-host";
 export type { SdkworkSubscriptionCatalogTeamProps } from "./subscription-catalog-team";
+export type {
+  SdkworkSubscriptionCatalogAngelLabels,
+  SdkworkSubscriptionCatalogAngelProps,
+} from "./subscription-catalog-angel";
+export {
+  SdkworkAngelSubscriptionSurface,
+  loadSdkworkAngelCatalog,
+  loadSdkworkAngelProgram,
+  resolveAngelMembershipTierKey,
+  type SdkworkAngelCatalog,
+  type SdkworkAngelPackage,
+  type SdkworkAngelPackageGroup,
+  type SdkworkAngelPackageSelection,
+  type SdkworkAngelProgram,
+  type SdkworkAngelSubscriptionSurfaceProps,
+} from "./angel";

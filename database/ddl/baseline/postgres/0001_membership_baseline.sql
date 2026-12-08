@@ -294,6 +294,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_package_uuid
 CREATE INDEX IF NOT EXISTS idx_membership_package_external_id
     ON membership_package (tenant_id, organization_id, external_id);
 
+-- Tenant-scoped angel membership program switch and active headcount cap.
+-- `max_members = 0` means no cap; `enabled = false` stops every angel sale.
+CREATE TABLE IF NOT EXISTS membership_angel_program (
+    id              TEXT NOT NULL,
+    tenant_id       TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+    max_members     INTEGER NOT NULL DEFAULT 0,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_membership_angel_program PRIMARY KEY (id),
+    CONSTRAINT uk_membership_angel_program_tenant UNIQUE (tenant_id, organization_id),
+    CONSTRAINT ck_membership_angel_program_max_members CHECK (max_members >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS membership_subscription (
     id                       TEXT NOT NULL,
     uuid                     VARCHAR(64),

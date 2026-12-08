@@ -20,6 +20,12 @@ import {
   type SdkworkSubscriptionCatalogPageProps as SdkworkSubscriptionCatalogHostPageProps,
   type SdkworkSubscriptionCatalogTranslate,
 } from "../subscription-catalog-host";
+import type { SdkworkSubscriptionCatalogAngelProps } from "../subscription-catalog-angel";
+import {
+  SdkworkAngelSubscriptionSurface,
+  loadSdkworkAngelProgram,
+  type SdkworkAngelProgram,
+} from "../angel";
 import type { SdkworkSubscriptionPurchaseResult } from "../subscription-service";
 import {
   SdkworkSubscriptionAudienceTabs,
@@ -30,6 +36,8 @@ import {
 } from "../team";
 
 export interface SdkworkSubscriptionCatalogPageProps extends SdkworkSubscriptionCatalogHostPageProps {
+  /** Angel-membership capability; omitting it keeps the personal/team tabs. */
+  angel?: SdkworkSubscriptionCatalogAngelProps;
   catalogController?: SdkworkSubscriptionCatalogController;
 }
 
@@ -53,6 +61,7 @@ function redirectToDefaultLogin(): void {
 }
 
 export function SdkworkSubscriptionCatalogPage({
+  angel,
   catalogController: catalogControllerProp,
   checkoutPort,
   components,
@@ -122,6 +131,8 @@ export function SdkworkSubscriptionCatalogPage({
   const handleLoginRequired = onLoginRequired ?? redirectToDefaultLogin;
 
   const [audience, setAudience] = useState<SdkworkSubscriptionAudience>("personal");
+  const [angelProgram, setAngelProgram] = useState<SdkworkAngelProgram | null>(null);
+  const [angelRefreshToken, setAngelRefreshToken] = useState(0);
   const translateTeamCopy = useMemo<SdkworkSubscriptionCatalogTranslate>(
     () => team?.translate ?? ((key, defaultValue) => String(t(key, defaultValue ?? key))),
     [t, team?.translate],
@@ -149,12 +160,52 @@ export function SdkworkSubscriptionCatalogPage({
     [CheckoutModal, handleLoginRequired, handleNotify, team, translateTeamCopy],
   );
   const isTeamAudience = teamRuntime !== null && audience === "team";
+  const audiences = useMemo<readonly SdkworkSubscriptionAudience[]>(() => {
+    const next: SdkworkSubscriptionAudience[] = ["personal"];
+    if (team) {
+      next.push("team");
+    }
+    if (angel && angelProgram?.enabled) {
+      next.push("angel");
+    }
+    return next;
+  }, [angel, angelProgram?.enabled, team]);
+  const isAngelAudience = audience === "angel" && angelProgram !== null && audiences.includes("angel");
+  const translateAngelCopy = angel?.translate ?? translateTeamCopy;
 
   useEffect(() => {
     if (!state.isBootstrapped && !state.isLoading) {
       void controller.bootstrap().catch(() => undefined);
     }
   }, [controller, state.isBootstrapped, state.isLoading]);
+
+  useEffect(() => {
+    if (!angel) {
+      setAngelProgram(null);
+      return undefined;
+    }
+    let active = true;
+    void loadSdkworkAngelProgram().then((program) => {
+      if (active) {
+        setAngelProgram(program);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [angel, angelRefreshToken]);
+
+  useEffect(() => {
+    if (!audiences.includes(audience)) {
+      setAudience("personal");
+    }
+  }, [audience, audiences]);
+
+  useEffect(() => {
+    if (audience === "angel" && angel) {
+      setAngelRefreshToken((current) => current + 1);
+    }
+  }, [angel, audience]);
 
   function openCheckoutForPlan(
     packageId: string,
@@ -235,8 +286,20 @@ export function SdkworkSubscriptionCatalogPage({
       pendingPurchaseRef.current = result;
       return result;
     } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      const failureMessage = message.includes("angel_program_full")
+        ? t(
+          "token_plan.angel.soldOutHint",
+          "当前天使会员人数已达到管理员设置的上限，请联系平台了解后续批次。",
+        )
+        : message.includes("angel_program_disabled")
+          ? t(
+            "token_plan.angel.disabledHint",
+            "天使会员当前未开放购买，请联系平台管理员。",
+          )
+          : message;
       handleNotify(
-        error instanceof Error ? error.message : t("subscription_failed", "订阅失败，请稍后重试。"),
+        failureMessage || t("subscription_failed", "订阅失败，请稍后重试。"),
         "error",
       );
       throw error;
@@ -261,10 +324,17 @@ export function SdkworkSubscriptionCatalogPage({
     }
 
     completedPaymentKeyRef.current = paymentKey;
-    handleMembershipTierUpdated(
-      selectedCheckoutPlan.membershipTierKey,
-      pendingPurchaseRef.current?.durationDays ?? 365,
-    );
+    const isAngelPurchase = selectedCheckoutPlan.membershipTierKey.startsWith("angel-");
+    if (isAngelPurchase) {
+      // An angel purchase grants an investor qualification, not a compute
+      // membership tier, so it must not overwrite the current tier projection.
+      setAngelRefreshToken((current) => current + 1);
+    } else {
+      handleMembershipTierUpdated(
+        selectedCheckoutPlan.membershipTierKey,
+        pendingPurchaseRef.current?.durationDays ?? 365,
+      );
+    }
     handleNotify(t("subscription_success", "订阅成功！"), "success");
     await controller.refresh();
   }
@@ -289,15 +359,35 @@ export function SdkworkSubscriptionCatalogPage({
         plan={state.selectedCheckoutPlan}
       />
 
-      {team ? (
+      {audiences.length > 1 ? (
         <div className="pb-4 pt-1">
           <SdkworkSubscriptionAudienceTabs
             active={audience}
-            labels={team.labels}
+            audiences={audiences}
+            labels={{ ...(team?.labels ?? {}), ...(angel?.labels ?? {}) }}
             onChange={setAudience}
             translate={translateTeamCopy}
           />
         </div>
+      ) : null}
+
+      {isAngelAudience && angelProgram ? (
+        <SdkworkAngelSubscriptionSurface
+          onSelectPackage={(selection) => {
+            openCheckoutForPlan(
+              selection.packageId,
+              selection.membershipTierKey,
+              selection.name,
+              selection.priceLabel,
+              selection.packageNumericId,
+              selection.originalPriceLabel,
+              selection.periodLabel,
+            );
+          }}
+          program={angelProgram}
+          refreshToken={angelRefreshToken}
+          translate={translateAngelCopy}
+        />
       ) : null}
 
       {isTeamAudience && teamRuntime ? (
@@ -306,13 +396,13 @@ export function SdkworkSubscriptionCatalogPage({
         </SdkworkTeamSurfaceProvider>
       ) : null}
 
-      {!isTeamAudience && state.isLoading && !state.isBootstrapped ? (
+      {!isTeamAudience && !isAngelAudience && state.isLoading && !state.isBootstrapped ? (
         <div className="px-6 py-12">
           <LoadingBlock label={t("loading_catalog", "正在加载套餐信息...")} />
         </div>
       ) : null}
 
-      {!isTeamAudience && state.lastError && state.catalog === null && !state.isLoading ? (
+      {!isTeamAudience && !isAngelAudience && state.lastError && state.catalog === null && !state.isLoading ? (
         <div className="px-6 py-12">
           <StatusNotice title={t("load_failed", "加载失败")} tone="danger">
             {state.lastError}
@@ -331,7 +421,7 @@ export function SdkworkSubscriptionCatalogPage({
         </div>
       ) : null}
 
-      {!isTeamAudience && state.isBootstrapped && state.catalog !== null ? (
+      {!isTeamAudience && !isAngelAudience && state.isBootstrapped && state.catalog !== null ? (
         <>
           <SubscriptionCatalogHero
             billingCycleIndex={state.billingCycleIndex}

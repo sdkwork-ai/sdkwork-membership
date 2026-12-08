@@ -266,9 +266,17 @@ export function createSdkworkSubscriptionCatalogService(
             const packages = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackage>(packagesPayload);
             const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
             const selected = packages.find((pkg) => toSdkworkMembershipNumber(pkg.id) === input.packageId);
-            const currentRank = toNullableSdkworkMembershipNumber(status.planRank) ?? 0;
-            const targetRank = selected ? resolvePlanRankFromPackage(selected, plans) : currentRank;
-            action = targetRank > currentRank ? "upgrade" : "renew";
+            if (!selected) {
+              // The purchase is outside the personal token-plan catalog (an
+              // angel investment package, for example). The current
+              // membership projection is compute-scoped, so renew/upgrade
+              // inference does not apply: place a fresh purchase instead.
+              action = "purchase";
+            } else {
+              const currentRank = toNullableSdkworkMembershipNumber(status.planRank) ?? 0;
+              const targetRank = resolvePlanRankFromPackage(selected, plans);
+              action = targetRank > currentRank ? "upgrade" : "renew";
+            }
           }
         } catch {
           action = "purchase";

@@ -3413,6 +3413,117 @@
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-server-request-id": true
       }
+    },
+    "/app/v3/api/memberships/angel_program": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Angel membership program read.",
+        "operationId": "angelProgram.retrieve",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_AngelProgram"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.angelProgram",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true,
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
+      }
     }
   },
   "components": {
@@ -4902,6 +5013,54 @@
           "investment"
         ],
         "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans; `investment` covers angel-investor qualification plans. The vocabulary is extensible via migration."
+      },
+      "AppMembershipAngelProgramItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "maxMembers",
+          "memberCount",
+          "purchasable"
+        ],
+        "description": "Public angel membership program projection. Angel membership is a tenant-scoped program: `enabled` gates whether angel packages are sellable at all, and `maxMembers` caps how many distinct users may hold a non-expired angel subscription (0 means unlimited). Remaining places are `maxMembers - memberCount` when a cap exists.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether angel packages may be purchased right now."
+          },
+          "maxMembers": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Maximum distinct active angel members; 0 means unlimited."
+          },
+          "memberCount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Distinct users whose non-expired angel subscription reserves a place."
+          },
+          "purchasable": {
+            "type": "boolean",
+            "description": "True only when the program is enabled and a place is still free."
+          }
+        }
+      },
+      "SdkWorkResourceData_AngelProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "description": "Typed resource data wrapper for the angel membership program.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/AppMembershipAngelProgramItem"
+          }
+        }
       }
     }
   }

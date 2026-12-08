@@ -46,3 +46,6 @@ export type { AdminTeamSeatPolicyCommand } from './admin-team-seat-policy-comman
 export type { AdminTeamSeatsReconcileCommand } from './admin-team-seats-reconcile-command';
 export type { AdminTeamSeatReconciliation } from './admin-team-seat-reconciliation';
 export type { AdminTeamSeatReconciliationResponse } from './admin-team-seat-reconciliation-response';
+export type { AdminMembershipAngelProgramItem } from './admin-membership-angel-program-item';
+export type { AdminMembershipAngelProgramMutation } from './admin-membership-angel-program-mutation';
+export type { AdminMembershipAngelProgramResponse } from './admin-membership-angel-program-response';

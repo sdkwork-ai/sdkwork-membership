@@ -224,3 +224,78 @@ fn admin_team_seat_handlers_scope_by_request_and_principal() {
         }
     }
 }
+
+/// The angel membership switch and headcount cap are managed from
+/// `/admin/memberships/packages`, so the read route must require the read
+/// permission and the write route the management permission.
+#[test]
+fn angel_program_operations_are_registered_with_read_and_manage_permissions() {
+    let manifest = backend_route_manifest();
+
+    let read = manifest
+        .match_route("GET", "/backend/v3/api/memberships/angel_program")
+        .expect("GET angel_program must be registered in the backend route manifest");
+    assert_eq!("angelProgram.retrieve", read.operation_id);
+    assert_eq!(Some("commerce.memberships.read"), read.required_permission);
+
+    let update = manifest
+        .match_route("PATCH", "/backend/v3/api/memberships/angel_program")
+        .expect("PATCH angel_program must be registered in the backend route manifest");
+    assert_eq!("angelProgram.update", update.operation_id);
+    assert_eq!(
+        Some("commerce.memberships.manage"),
+        update.required_permission
+    );
+
+    assert!(
+        ADMIN_ROUTER_SOURCE.contains("/backend/v3/api/memberships/angel_program"),
+        "the admin router must mount the angel program route",
+    );
+    assert!(
+        ADMIN_ROUTER_SOURCE.contains("get(retrieve_angel_program).patch(update_angel_program)"),
+        "the angel program route must combine the read and update handlers",
+    );
+}
+
+/// `maxMembers` and `memberCount` are int64 headcounts; on the wire they must
+/// stay decimal strings so a large cap or count never rounds in the browser.
+#[test]
+fn angel_program_contract_keeps_int64_headcounts_as_strings() {
+    let contract: serde_json::Value =
+        serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
+
+    let update = &contract["paths"]["/backend/v3/api/memberships/angel_program"]["patch"];
+    assert_eq!("angelProgram.update", update["operationId"]);
+    assert_eq!(
+        "commerce.memberships.manage",
+        update["x-sdkwork-permission"]
+    );
+    assert_eq!(
+        "#/components/schemas/AdminMembershipAngelProgramMutation",
+        update["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+    );
+
+    let item = &contract["components"]["schemas"]["AdminMembershipAngelProgramItem"];
+    let required = item["required"]
+        .as_array()
+        .expect("angel program item required fields");
+    for field in ["enabled", "maxMembers", "memberCount", "updatedAt"] {
+        assert!(
+            required.iter().any(|value| value == field),
+            "{field} must be required",
+        );
+    }
+    for field in ["maxMembers", "memberCount"] {
+        assert_eq!("string", item["properties"][field]["type"], "{field}");
+        assert_eq!("int64", item["properties"][field]["format"], "{field}");
+        assert_eq!(
+            true, item["properties"][field]["x-sdkwork-int64-string"],
+            "{field} must declare x-sdkwork-int64-string",
+        );
+    }
+    assert_eq!(
+        "boolean",
+        contract["components"]["schemas"]["AdminMembershipAngelProgramMutation"]["properties"]
+            ["enabled"]["type"],
+    );
+}

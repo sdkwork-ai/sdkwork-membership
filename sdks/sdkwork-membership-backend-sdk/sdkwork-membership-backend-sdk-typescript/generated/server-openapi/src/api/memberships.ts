@@ -1,8 +1,27 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSeatAssignCommand, AdminTeamSeatItem, AdminTeamSeatPolicyCommand, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipAngelProgramItem, AdminMembershipAngelProgramMutation, AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminTeamSeatAssignCommand, AdminTeamSeatItem, AdminTeamSeatPolicyCommand, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, PageInfo, TeamSubscriptionStatus } from '../types';
 
+
+export class MembershipsAngelProgramApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Angel membership program read. */
+  async retrieve(requestOptions?: ApiRequestOptions): Promise<AdminMembershipAngelProgramItem> {
+    return this.client.request<AdminMembershipAngelProgramItem>(backendApiPath(`/memberships/angel_program`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'item' });
+  }
+
+/** Angel membership program update. */
+  async update(body: AdminMembershipAngelProgramMutation, requestOptions?: ApiRequestOptions): Promise<AdminMembershipAngelProgramItem> {
+    return this.client.request<AdminMembershipAngelProgramItem>(backendApiPath(`/memberships/angel_program`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'PATCH' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+}
 
 export class MembershipsTeamSeatPolicyApi {
   private client: HttpClient;
@@ -346,6 +365,7 @@ export class MembershipsApi {
   public readonly teamSubscriptions: MembershipsTeamSubscriptionsApi;
   public readonly teamSeats: MembershipsTeamSeatsApi;
   public readonly teamSeatPolicy: MembershipsTeamSeatPolicyApi;
+  public readonly angelProgram: MembershipsAngelProgramApi;
 
   constructor(client: HttpClient) {
     this.plans = new MembershipsPlansApi(client);
@@ -357,6 +377,7 @@ export class MembershipsApi {
     this.teamSubscriptions = new MembershipsTeamSubscriptionsApi(client);
     this.teamSeats = new MembershipsTeamSeatsApi(client);
     this.teamSeatPolicy = new MembershipsTeamSeatPolicyApi(client);
+    this.angelProgram = new MembershipsAngelProgramApi(client);
   }
 
 }

@@ -36,13 +36,14 @@ export interface SdkworkMembershipProblemDetail {
  * `category` classifies the catalog request. Token surfaces default to
  * `'token'` so Token Plan queries always transmit the type parameter and
  * community/circle catalog data never leaks into the Token Plan purchase
- * flow; pass `'community'` for circle surfaces.
+ * flow; pass `'community'` for circle surfaces and `'investment'` for the
+ * angel (investor-qualification) surfaces.
  */
 export function createSdkworkMembershipListQuery(
   page = 1,
   pageSize = SDKWORK_MEMBERSHIP_DEFAULT_LIST_PAGE_SIZE,
-  category: "token" | "community" = "token",
-): { page: number; pageSize: number; category: "token" | "community" } {
+  category: "token" | "community" | "investment" = "token",
+): { page: number; pageSize: number; category: "token" | "community" | "investment" } {
   return {
     page,
     pageSize,
