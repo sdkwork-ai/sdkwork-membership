@@ -7,9 +7,11 @@ export {
   loadSdkworkAngelCatalog,
   loadSdkworkAngelProgram,
   resolveAngelMembershipTierKey,
+  type SdkworkAngelBenefit,
   type SdkworkAngelCatalog,
   type SdkworkAngelPackage,
   type SdkworkAngelPackageGroup,
   type SdkworkAngelPackageSelection,
   type SdkworkAngelProgram,
+  type SdkworkAngelProgramTier,
 } from "./angel-subscription";

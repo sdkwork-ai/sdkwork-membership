@@ -2,7 +2,8 @@
 -- id: 0009_membership_angel_program
 -- engine: postgres
 -- module: sdkwork-membership
--- purpose: Drop the angel membership program switch and headcount cap.
+-- purpose: Drop the membership program switch table. Per-tier caps live on
+--   membership_plan.max_members and are owned by migration 0010.
 -- reversible: true
 -- rollback: down-migration
 -- transactional: true
@@ -12,6 +13,6 @@
 
 BEGIN;
 
-DROP TABLE IF EXISTS membership_angel_program;
+DROP TABLE IF EXISTS membership_catalog_program;
 
 COMMIT;

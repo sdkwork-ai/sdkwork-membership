@@ -10,47 +10,85 @@ import {
 } from "../src";
 import { SdkworkSubscriptionAudienceTabs } from "../src/team/team-audience-tabs";
 
+const TIERS = [
+  { planRank: 10, maxMembers: 100, memberCount: 40, purchasable: true },
+  { planRank: 11, maxMembers: 50, memberCount: 18, purchasable: true },
+];
+
 const PROGRAM = {
   enabled: true,
-  maxMembers: 100,
-  memberCount: 40,
-  purchasable: true,
+  tiers: TIERS,
+  contact: { wecomId: 'sdkwork-angel' },
 };
+
+function angelPackage(rank: number, overrides: Record<string, unknown>) {
+  return {
+    audience: "angel",
+    category: "investment",
+    durationDays: "1095",
+    packageGroupId: "703",
+    pointAmount: "0",
+    priceUnit: "package",
+    recommended: false,
+    seatMax: "1",
+    seatMin: "1",
+    seatPointsAmount: "0",
+    ...overrides,
+    planRank: String(rank),
+  };
+}
 
 const ANGEL_GROUP = {
   audience: "angel",
-  billingCycle: "year",
+  billingCycle: "once",
   category: "investment",
-  description: "按年续费，持续保有出资资格",
-  durationDays: "365",
-  id: "701",
-  name: "天使年度会员",
+  description: "按等级一次性购买，至对应轮次退出",
+  durationDays: "1825",
+  id: "703",
+  name: "天使会员",
   packages: [
-    {
-      audience: "angel",
-      category: "investment",
-      description: "天使投资人出资资格，按年续费。",
-      durationDays: "365",
-      id: "711",
-      name: "天使会员·启航 - 年度",
+    angelPackage(10, {
+      description: "可在 A 轮退出（非强制），无下一轮跟投资格，不赠送额度。",
+      giftQuotaAmount: "0",
+      id: "717",
+      name: "普通天使会员",
       originalPrice: "12800",
-      packageGroupId: "701",
       planId: "plan-angel-observer",
-      planName: "天使会员·启航",
-      planRank: "10",
-      pointAmount: "0",
-      price: "9800",
-      priceUnit: "package",
-      recurrenceCycle: "year",
-      recommended: false,
-      seatMax: "1",
-      seatMin: "1",
-      seatPointsAmount: "0",
-      sortWeight: "711",
-      tags: ["angel", "annual"],
-    },
+      planName: "普通天使会员",
+      price: "12800",
+      recurrenceCycle: "once",
+      sortWeight: "717",
+      tags: ["angel", "standard", "exit-a"],
+    }),
+    angelPackage(11, {
+      description: "可在 B 轮退出（非强制），公司优先回购权，赠送 20,000 额度。",
+      giftQuotaAmount: "20000",
+      id: "718",
+      name: "黄金天使会员",
+      originalPrice: "49800",
+      planId: "plan-angel-lead",
+      planName: "黄金天使会员",
+      price: "49800",
+      recommended: true,
+      recurrenceCycle: "once",
+      sortWeight: "718",
+      tags: ["angel", "gold", "exit-b"],
+    }),
   ],
-  sortWeight: "701",
+  sortWeight: "703",
+};
+
+const BENEFITS_BY_RANK: Record<string, unknown[]> = {
+  "10": [
+    { benefitKey: "angel_exit_round", displayValue: "A", id: "1", name: "退出轮次" },
+    { benefitKey: "angel_next_round_co_invest", displayValue: "none", id: "2", name: "下一轮跟投资格" },
+    { benefitKey: "angel_priority_repurchase", displayValue: "none", id: "3", name: "公司优先回购权" },
+  ],
+  "11": [
+    { benefitKey: "angel_exit_round", displayValue: "B", id: "4", name: "退出轮次" },
+    { benefitKey: "angel_next_round_co_invest", displayValue: "none", id: "5", name: "下一轮跟投资格" },
+    { benefitKey: "angel_priority_repurchase", displayValue: "included", id: "6", name: "公司优先回购权" },
+  ],
 };
 
 function configureAngelService(program: typeof PROGRAM = PROGRAM) {
@@ -59,10 +97,15 @@ function configureAngelService(program: typeof PROGRAM = PROGRAM) {
     pageInfo: { mode: "offset", page: 1, pageSize: 100, total: 1 },
   });
   const retrieve = vi.fn().mockResolvedValue(program);
+  const benefitsList = vi.fn().mockImplementation(({ planId }: { planId?: string }) => ({
+    items: BENEFITS_BY_RANK[planId ?? ""] ?? [],
+    pageInfo: { mode: "offset", page: 1, pageSize: 20, total: 0 },
+  }));
   configureSdkworkMembershipAppServiceProvider((() => ({
     memberships: {
-      angelProgram: { retrieve },
+      programs: { retrieve },
       packageGroups: { list },
+      benefits: { list: benefitsList },
     },
   })) as never);
 }
@@ -74,7 +117,7 @@ afterEach(() => {
 });
 
 describe("sdkwork-membership-pc-subscription angel surface", () => {
-  it("renders the angel package, remaining places, and starts checkout", async () => {
+  it("renders every tier with its rights, cap, and gifted quota", async () => {
     configureAngelService();
     const onSelectPackage = vi.fn();
 
@@ -88,37 +131,56 @@ describe("sdkwork-membership-pc-subscription angel surface", () => {
       </SdkworkThemeProvider>,
     );
 
-    expect(await screen.findByText("天使会员·启航")).toBeInTheDocument();
+    expect(await screen.findByText("普通天使会员")).toBeInTheDocument();
+    expect(screen.getByText("黄金天使会员")).toBeInTheDocument();
+    // Per-tier caps: Standard 100-40, Gold 50-18.
     expect(screen.getByText("剩余名额 60")).toBeInTheDocument();
-    expect(screen.getByText(/9,800/)).toBeInTheDocument();
+    expect(screen.getByText("剩余名额 32")).toBeInTheDocument();
+    // Rights come from the plan benefits, not hardcoded copy.
+    expect(screen.getAllByText("可在 A 轮退出").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("可在 B 轮退出").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("无下一轮跟投资格").length).toBeGreaterThan(0);
+    expect(screen.getByText("公司优先回购权")).toBeInTheDocument();
+    // Gifted quota is the plan gift, not the per-seat point amount.
+    expect(screen.getByText("赠送平台 AI 额度 20,000")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "立即购买" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "立即购买" })[0]!);
 
     expect(onSelectPackage).toHaveBeenCalledWith(
       expect.objectContaining({
-        packageId: "711",
-        packageNumericId: 711,
+        packageId: "717",
+        packageNumericId: 717,
         membershipTierKey: "angel-10",
       }),
     );
   });
 
-  it("disables every package when the headcount cap is reached", async () => {
-    configureAngelService({ ...PROGRAM, purchasable: false, memberCount: 100 });
+  it("disables only the tier whose own cap is reached", async () => {
+    const soldOutProgram = {
+      enabled: true,
+      contact: { wecomId: 'sdkwork-angel' },
+      tiers: [
+        { planRank: 10, maxMembers: 100, memberCount: 100, purchasable: false },
+        { planRank: 11, maxMembers: 50, memberCount: 18, purchasable: true },
+      ],
+    };
+    configureAngelService(soldOutProgram);
 
     render(
       <SdkworkThemeProvider defaultTheme="light">
         <SdkworkAngelSubscriptionSurface
           onSelectPackage={vi.fn()}
-          program={{ ...PROGRAM, purchasable: false, memberCount: 100 }}
+          program={soldOutProgram}
           translate={translate}
         />
       </SdkworkThemeProvider>,
     );
 
     await waitFor(() => {
-      expect(screen.getByText("本期名额已满")).toBeInTheDocument();
+      expect(screen.getByText("部分等级名额已满")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "名额已满" })).toBeDisabled();
+      // The other tier stays purchasable.
+      expect(screen.getByRole("button", { name: "立即购买" })).toBeEnabled();
     });
   });
 });
@@ -184,7 +246,7 @@ describe("sdkwork-membership-pc-subscription catalog page angel tab", () => {
 
     fireEvent.click(angelTab);
 
-    expect(await screen.findByText("天使会员·启航")).toBeInTheDocument();
+    expect(await screen.findByText("普通天使会员")).toBeInTheDocument();
     expect(screen.getByText("剩余名额 60")).toBeInTheDocument();
   });
 });

@@ -29,7 +29,8 @@ use sdkwork_membership_repository_sqlx::{
     is_valid_membership_purchase_model, is_valid_membership_qualification_type,
     is_valid_membership_seat_policy, AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand,
     AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
-    AdminMembershipPlanMutation, AdminMembershipQualificationItem, AdminMembershipStore,
+    AdminMembershipPlanMutation, AdminMembershipProgramContactMutation,
+    AdminMembershipProgramTierMutation, AdminMembershipQualificationItem, AdminMembershipStore,
     AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
     AdminUpdateTeamSeatPolicyCommand, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
     CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
@@ -39,9 +40,9 @@ use sdkwork_membership_repository_sqlx::{
     ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
     ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
     PostgresCommerceMembershipStore, RetrieveAdminMembershipMemberQuery,
-    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipAngelProgramCommand,
-    UpdateAdminMembershipMemberStatusCommand, UpdateAdminMembershipPackageCommand,
-    UpdateAdminMembershipPackageGroupCommand, UpdateAdminMembershipPlanCommand,
+    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
+    UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
+    UpdateAdminMembershipPlanCommand, UpdateAdminMembershipProgramCommand,
 };
 use sdkwork_utils_rust::{MAX_LIST_PAGE, MAX_LIST_PAGE_SIZE};
 use sdkwork_web_core::WebRequestContext;
@@ -188,17 +189,36 @@ struct AdminMembershipPackageGroupMutationRequest {
     status: Option<String>,
 }
 
-/// Body of `PATCH /backend/v3/api/memberships/angel_program`.
+/// Body of `PATCH /backend/v3/api/memberships/programs/{audience}`.
 ///
-/// `maxMembers = 0` means no headcount cap. `enabled` is required: the operator
-/// is making an explicit on/off decision, and a missing switch must not be read
-/// as "leave it on".
+/// `enabled` is required: the operator is making an explicit on/off decision,
+/// and a missing switch must not be read as "leave it on". Each tier carries its
+/// own `maxMembers` (`0` = no cap); omitting `tiers` changes only the switch.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AdminMembershipAngelProgramRequest {
+struct AdminMembershipProgramRequest {
     enabled: Option<bool>,
+    tiers: Option<Vec<AdminMembershipProgramTierRequest>>,
+    contact: Option<AdminMembershipProgramContactRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminMembershipProgramTierRequest {
+    plan_id: Option<String>,
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
     max_members: Option<i64>,
+}
+
+/// Optional enterprise WeChat contact stored on the program.
+///
+/// Empty strings clear the field; omitting `contact` keeps the saved contact.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminMembershipProgramContactRequest {
+    wecom_qr_url: Option<String>,
+    wecom_id: Option<String>,
+    note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,8 +304,8 @@ pub fn admin_membership_router_with_store(
             put(update_package).delete(delete_package),
         )
         .route(
-            "/backend/v3/api/memberships/angel_program",
-            get(retrieve_angel_program).patch(update_angel_program),
+            "/backend/v3/api/memberships/programs/{audience}",
+            get(retrieve_membership_program).patch(update_membership_program),
         )
         .route("/backend/v3/api/memberships/members", get(list_memberships))
         .route(
@@ -787,23 +807,22 @@ async fn delete_package_group(
     )
 }
 
-async fn retrieve_angel_program(
+async fn retrieve_membership_program(
     ctx: WebRequestContext,
     State(state): State<AdminMembershipState>,
+    Path(audience): Path<String>,
 ) -> axum::response::Response {
     finish_api_json(
         &ctx,
         async {
+            let audience = normalize_program_audience(&audience)?;
             let subject = admin_membership_subject_from_context(&ctx)?;
             let item = state
                 .store
-                .load_admin_membership_angel_program(subject)
+                .load_admin_membership_program(subject, audience)
                 .await
                 .map_err(|e| {
-                    ApiProblem::from_service(
-                        "membership angel program read model is unavailable",
-                        e,
-                    )
+                    ApiProblem::from_service("membership program read model is unavailable", e)
                 })?;
             Ok(ItemEnvelope { item })
         }
@@ -811,34 +830,32 @@ async fn retrieve_angel_program(
     )
 }
 
-async fn update_angel_program(
+async fn update_membership_program(
     ctx: WebRequestContext,
     State(state): State<AdminMembershipState>,
+    Path(audience): Path<String>,
     body: Bytes,
 ) -> axum::response::Response {
     finish_api_json(
         &ctx,
         async {
+            let audience = normalize_program_audience(&audience)?;
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let request = parse_body::<AdminMembershipAngelProgramRequest>(
-                &body,
-                "membership angel program",
-            )?;
-            let (enabled, max_members) = normalize_angel_program_mutation(request)?;
+            let request = parse_body::<AdminMembershipProgramRequest>(&body, "membership program")?;
+            let (enabled, tiers, contact) = normalize_membership_program_mutation(request)?;
             let item = state
                 .store
-                .update_admin_membership_angel_program(UpdateAdminMembershipAngelProgramCommand {
+                .update_admin_membership_program(UpdateAdminMembershipProgramCommand {
                     subject,
+                    audience,
                     enabled,
-                    max_members,
+                    tiers,
+                    contact,
                     requested_at: current_timestamp_string(),
                 })
                 .await
                 .map_err(|e| {
-                    ApiProblem::from_service(
-                        "membership angel program command store is unavailable",
-                        e,
-                    )
+                    ApiProblem::from_service("membership program command store is unavailable", e)
                 })?;
             Ok(ItemEnvelope { item })
         }
@@ -846,23 +863,76 @@ async fn update_angel_program(
     )
 }
 
-/// Normalize the angel program switch and headcount cap.
+/// Normalize the membership program switch and per-tier headcount caps.
 ///
 /// `maxMembers = 0` is the explicit "no cap" value. A negative cap is rejected
-/// rather than clamped so an operator typo cannot silently change the policy.
-fn normalize_angel_program_mutation(
-    request: AdminMembershipAngelProgramRequest,
-) -> Result<(bool, i64), ApiProblem> {
+/// rather than clamped so an operator typo cannot silently change the policy,
+/// and duplicate plan ids are rejected so one save cannot apply two caps.
+fn normalize_membership_program_mutation(
+    request: AdminMembershipProgramRequest,
+) -> Result<
+    (
+        bool,
+        Vec<AdminMembershipProgramTierMutation>,
+        Option<AdminMembershipProgramContactMutation>,
+    ),
+    ApiProblem,
+> {
     let enabled = request
         .enabled
         .ok_or_else(|| ApiProblem::bad_request("membership angel program enabled is required"))?;
-    let max_members = request.max_members.unwrap_or(0);
-    if max_members < 0 {
-        return Err(ApiProblem::bad_request(
-            "membership angel program maxMembers must be a non-negative integer",
-        ));
+    let mut tiers = Vec::new();
+    for tier in request.tiers.unwrap_or_default() {
+        let plan_id = tier.plan_id.unwrap_or_default().trim().to_owned();
+        if plan_id.is_empty() {
+            return Err(ApiProblem::bad_request(
+                "membership angel program tier planId is required",
+            ));
+        }
+        if tiers
+            .iter()
+            .any(|existing: &AdminMembershipProgramTierMutation| existing.plan_id == plan_id)
+        {
+            return Err(ApiProblem::bad_request(format!(
+                "membership angel program tier {plan_id} is duplicated"
+            )));
+        }
+        let max_members = tier.max_members.unwrap_or(0);
+        if max_members < 0 {
+            return Err(ApiProblem::bad_request(
+                "membership angel program maxMembers must be a non-negative integer",
+            ));
+        }
+        tiers.push(AdminMembershipProgramTierMutation {
+            plan_id,
+            max_members,
+        });
     }
-    Ok((enabled, max_members))
+    let contact = request
+        .contact
+        .map(|contact| AdminMembershipProgramContactMutation {
+            wecom_qr_url: normalize_optional_contact_text(contact.wecom_qr_url),
+            wecom_id: normalize_optional_contact_text(contact.wecom_id),
+            note: normalize_optional_contact_text(contact.note),
+        });
+    Ok((enabled, tiers, contact))
+}
+
+fn normalize_optional_contact_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+/// Resolve a qualification program audience (`angel` | `board`).
+fn normalize_program_audience(raw: &str) -> Result<String, ApiProblem> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "angel" => Ok("angel".to_owned()),
+        "board" => Ok("board".to_owned()),
+        _ => Err(ApiProblem::bad_request(
+            "membership program audience must be angel or board",
+        )),
+    }
 }
 
 async fn list_memberships(
@@ -1922,38 +1992,100 @@ mod tests {
     }
 
     #[test]
-    fn angel_program_switch_requires_an_explicit_decision_and_rejects_a_negative_cap() {
-        assert_eq!(
-            (true, 0),
-            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+    fn angel_program_switch_requires_an_explicit_decision_and_caps_each_tier() {
+        fn tier(plan_id: &str, max_members: Option<i64>) -> AdminMembershipProgramTierRequest {
+            AdminMembershipProgramTierRequest {
+                plan_id: Some(plan_id.to_owned()),
+                max_members,
+            }
+        }
+
+        let (enabled, tiers, contact) =
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
                 enabled: Some(true),
-                max_members: None,
+                tiers: Some(vec![
+                    tier("plan-angel-observer", Some(100)),
+                    tier("plan-angel-lead", Some(50)),
+                    tier("plan-angel-partner", None),
+                ]),
+                contact: None,
             })
-            .expect("enabled without a cap"),
-        );
+            .expect("enabled with per-tier caps");
+        assert!(enabled);
+        assert_eq!(tiers.len(), 3);
+        assert_eq!(tiers[0].max_members, 100);
+        assert_eq!(tiers[2].max_members, 0);
+        assert!(contact.is_none());
+
+        // Omitting tiers and contact changes only the switch.
         assert_eq!(
-            (false, 120),
-            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+            (false, Vec::new(), None),
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
                 enabled: Some(false),
-                max_members: Some(120),
+                tiers: None,
+                contact: None,
             })
-            .expect("disabled with a cap"),
+            .expect("switch only"),
         );
+
+        // The enterprise WeChat contact is trimmed; a blank channel clears it.
+        let (_, _, contact) =
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
+                enabled: Some(true),
+                tiers: None,
+                contact: Some(AdminMembershipProgramContactRequest {
+                    wecom_qr_url: Some("  https://example.com/qr  ".to_owned()),
+                    wecom_id: Some("   ".to_owned()),
+                    note: Some(" Add the advisor ".to_owned()),
+                }),
+            })
+            .expect("contact update");
+        let contact = contact.expect("contact mutation");
+        assert_eq!(
+            contact.wecom_qr_url.as_deref(),
+            Some("https://example.com/qr")
+        );
+        assert_eq!(contact.wecom_id, None);
+        assert_eq!(contact.note.as_deref(), Some("Add the advisor"));
+
         assert!(
-            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
                 enabled: None,
-                max_members: Some(10),
+                tiers: None,
+                contact: None,
             })
             .is_err(),
             "a missing switch must not silently leave the program enabled",
         );
         assert!(
-            normalize_angel_program_mutation(AdminMembershipAngelProgramRequest {
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
                 enabled: Some(true),
-                max_members: Some(-1),
+                tiers: Some(vec![tier("plan-angel-observer", Some(-1))]),
+                contact: None,
             })
             .is_err(),
             "a negative cap must be rejected instead of clamped",
+        );
+        assert!(
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
+                enabled: Some(true),
+                tiers: Some(vec![tier("  ", Some(10))]),
+                contact: None,
+            })
+            .is_err(),
+            "a blank tier plan id must be rejected",
+        );
+        assert!(
+            normalize_membership_program_mutation(AdminMembershipProgramRequest {
+                enabled: Some(true),
+                tiers: Some(vec![
+                    tier("plan-angel-observer", Some(10)),
+                    tier("plan-angel-observer", Some(20)),
+                ]),
+                contact: None,
+            })
+            .is_err(),
+            "one plan id must not receive two caps in one save",
         );
     }
 

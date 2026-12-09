@@ -53,8 +53,11 @@ export type { SdkWorkResourceDataTeamSubscriptionOverview } from './sdk-work-res
 export type { SdkWorkResourceDataTeamSeatAssignment } from './sdk-work-resource-data-team-seat-assignment';
 export type { SdkWorkPageDataTeamSeatAssignments } from './sdk-work-page-data-team-seat-assignments';
 export type { MembershipCategory } from './membership-category';
-export type { AppMembershipAngelProgramItem } from './app-membership-angel-program-item';
-export type { SdkWorkResourceDataAngelProgram } from './sdk-work-resource-data-angel-program';
+export type { AppMembershipProgramItem } from './app-membership-program-item';
+export type { SdkWorkResourceDataMembershipProgram } from './sdk-work-resource-data-membership-program';
+export type { AppMembershipProgramTier } from './app-membership-program-tier';
+export type { MembershipProgramAudience } from './membership-program-audience';
+export type { MembershipProgramContact } from './membership-program-contact';
 export type { CurrentRetrieveResponse } from './current-retrieve-response';
 export type { CurrentStatusRetrieveResponse } from './current-status-retrieve-response';
 export type { BenefitsListResponse } from './benefits-list-response';
@@ -81,4 +84,4 @@ export type { TeamSeatsCreateResponse201 } from './team-seats-create-response201
 export type { TeamSeatsReconcileResponse } from './team-seats-reconcile-response';
 export type { TeamSeatsPolicyUpdateResponse } from './team-seats-policy-update-response';
 export type { TeamSeatsAllocateResponse } from './team-seats-allocate-response';
-export type { AngelProgramRetrieveResponse } from './angel-program-retrieve-response';
+export type { ProgramsRetrieveResponse } from './programs-retrieve-response';

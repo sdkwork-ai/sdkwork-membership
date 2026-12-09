@@ -38,13 +38,15 @@ impl std::fmt::Display for MembershipCategory {
 }
 
 /// Catalog audience: `personal` plans serve one user, `team` plans serve an
-/// organization and license seats, and `angel` plans sell an angel-investor
-/// qualification to one user (never a compute membership).
+/// organization and license seats, `angel` plans sell an angel-investor
+/// qualification, and `board` plans sell private-board community membership.
+/// Angel and board plans never grant a compute membership.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MembershipAudience {
     Personal,
     Team,
     Angel,
+    Board,
 }
 
 impl MembershipAudience {
@@ -53,6 +55,7 @@ impl MembershipAudience {
             Self::Personal => "personal",
             Self::Team => "team",
             Self::Angel => "angel",
+            Self::Board => "board",
         }
     }
 
@@ -61,8 +64,9 @@ impl MembershipAudience {
             "personal" => Ok(Self::Personal),
             "team" => Ok(Self::Team),
             "angel" => Ok(Self::Angel),
+            "board" => Ok(Self::Board),
             _ => Err(CommerceServiceError::validation(
-                "membership audience must be personal, team, or angel",
+                "membership audience must be personal, team, angel, or board",
             )),
         }
     }

@@ -14,6 +14,8 @@ export interface AppMembershipPackageItem {
   audience: MembershipAudience;
   priceUnit: MembershipPriceUnit;
   pointAmount: string;
+  /** Platform AI quota gifted with this purchase, snapshotted from the plan. Separate from `pointAmount`, which is the per-seat points allowance. */
+  giftQuotaAmount: string;
   durationDays: string;
   planName?: string;
   /** Storage id of the plan this package grants. */

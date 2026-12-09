@@ -220,6 +220,21 @@ fn resolve_catalog_audience(audience: Option<String>) -> Result<String, ApiProbl
     }
 }
 
+/// Resolve a qualification program audience (`angel` | `board`).
+///
+/// Only qualification audiences own a program switch; `personal` and `team`
+/// are compute catalogs and must not address this resource.
+fn resolve_program_audience(raw: &str) -> Result<String, ApiProblem> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "angel" => Ok("angel".to_owned()),
+        "board" => Ok("board".to_owned()),
+        _ => Err(
+            ApiProblem::bad_request("membership program audience must be angel or board")
+                .with_reason("invalid_audience"),
+        ),
+    }
+}
+
 fn list_query_with_category(
     category: Option<String>,
     audience: String,
@@ -293,8 +308,8 @@ fn app_membership_router_with_state(
             get(fetch_package),
         )
         .route(
-            "/app/v3/api/memberships/angel_program",
-            get(fetch_angel_program),
+            "/app/v3/api/memberships/programs/{audience}",
+            get(fetch_membership_program),
         )
         .route("/app/v3/api/memberships/purchases", post(purchase))
         .route("/app/v3/api/memberships/purchases/renew", post(renew))
@@ -614,28 +629,27 @@ async fn fetch_package(
     )
 }
 
-/// Public angel-membership program read (switch, cap, remaining places).
+/// Public qualification program read (switch, per-tier caps, places left).
 ///
 /// The purchase surface needs this before sign-in to decide whether the angel
-/// tab exists at all, so it resolves the catalog scope exactly like the other
-/// anonymous catalog reads.
-async fn fetch_angel_program(
+/// or private board tab exists at all, so it resolves the catalog scope exactly
+/// like the other anonymous catalog reads.
+async fn fetch_membership_program(
     ctx: WebRequestContext,
     State(state): State<AppMembershipState>,
+    Path(audience): Path<String>,
 ) -> axum::response::Response {
     finish_api_json(
         &ctx,
         async {
+            let audience = resolve_program_audience(&audience)?;
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let item = state
                 .store
-                .load_angel_program(catalog_subject)
+                .load_membership_program(catalog_subject, audience)
                 .await
                 .map_err(|e| {
-                    ApiProblem::from_service(
-                        "membership angel program read model is unavailable",
-                        e,
-                    )
+                    ApiProblem::from_service("membership program read model is unavailable", e)
                 })?;
             Ok(item_envelope(item))
         }
@@ -1431,6 +1445,18 @@ mod tests {
             "team"
         );
         assert!(resolve_catalog_audience(Some("enterprise".to_owned())).is_err());
+    }
+
+    #[test]
+    fn program_audience_accepts_only_qualification_audiences() {
+        assert_eq!(resolve_program_audience("ANGEL").expect("angel"), "angel");
+        assert_eq!(resolve_program_audience(" board ").expect("board"), "board");
+        for rejected in ["personal", "team", "investment", ""] {
+            assert!(
+                resolve_program_audience(rejected).is_err(),
+                "{rejected} must not address a qualification program",
+            );
+        }
     }
 
     #[test]

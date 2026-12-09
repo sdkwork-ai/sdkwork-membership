@@ -44,11 +44,12 @@ pub const MEMBERSHIP_SUBSCRIPTION_STATUSES: [&str; 6] = [
 ];
 
 /// Catalog audience vocabulary: `personal` catalog rows serve a single user,
-/// `team` rows serve an organization with licensed seats, and `angel` rows
-/// sell an angel-investor qualification to a single user (never a compute
-/// membership and never licensed per seat). `API` surface `audience` query
-/// parameter defaults to `personal`.
-pub const MEMBERSHIP_AUDIENCES: [&str; 3] = ["personal", "team", "angel"];
+/// `team` rows serve an organization with licensed seats, `angel` rows sell an
+/// angel-investor qualification, and `board` rows sell private-board community
+/// membership. Angel and board rows never grant a compute membership and are
+/// never licensed per seat. The app catalog `audience` query defaults to
+/// `personal`.
+pub const MEMBERSHIP_AUDIENCES: [&str; 4] = ["personal", "team", "angel", "board"];
 
 /// Qualification type vocabulary: `investor` carries angel-investor rights,
 /// `enterprise` carries organization capabilities, `membership` carries a
@@ -372,6 +373,13 @@ pub struct AppMembershipPackageItem {
     pub price_unit: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub point_amount: i64,
+    /// Platform AI quota gifted with this purchase, snapshotted from the plan.
+    ///
+    /// Angel membership uses this to show the tier's gifted quota (Gold 20,000,
+    /// Diamond 100,000) on the purchase card; it is separate from
+    /// `point_amount`, which is the per-seat points allowance.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub gift_quota_amount: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub duration_days: i64,
     pub plan_name: Option<String>,
@@ -418,16 +426,16 @@ pub struct AppMembershipPackageGroupItem {
     pub packages: Vec<AppMembershipPackageItem>,
 }
 
-/// Public angel-membership program projection used by the purchase surface.
+/// One tier in the public qualification program projection.
 ///
-/// `max_members == 0` means no cap; `purchasable` folds the switch and the cap
-/// into the single answer a purchase page needs. The remaining places are
-/// `max_members - member_count` when a cap exists, so the wire stays free of
-/// nullable int64 fields.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+/// `max_members == 0` means the tier has no cap; `purchasable` folds the
+/// program switch and this tier's cap into the answer the purchase card needs.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AppMembershipAngelProgramItem {
-    pub enabled: bool,
+pub struct AppMembershipProgramTier {
+    /// Plan rank the tier's packages carry.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub plan_rank: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub max_members: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
@@ -435,15 +443,23 @@ pub struct AppMembershipAngelProgramItem {
     pub purchasable: bool,
 }
 
-impl Default for AppMembershipAngelProgramItem {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_members: 0,
-            member_count: 0,
-            purchasable: true,
-        }
-    }
+/// Public qualification program projection used by the purchase surface.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MembershipProgramContact {
+    pub wecom_qr_url: Option<String>,
+    pub wecom_id: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppMembershipProgramItem {
+    /// Qualification audience (`angel` | `board`).
+    pub audience: String,
+    pub enabled: bool,
+    pub tiers: Vec<AppMembershipProgramTier>,
+    pub contact: MembershipProgramContact,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -698,18 +714,33 @@ pub struct AdminMembershipPackageGroupItem {
     pub status: String,
 }
 
-/// Tenant-scoped angel-membership program read model for operators.
+/// One tier in the operator program read model.
 ///
-/// `max_members == 0` means no headcount cap. `member_count` counts distinct
-/// users whose non-expired angel subscription reserves a place.
+/// `max_members == 0` means no cap. `member_count` counts distinct users whose
+/// non-expired subscription on this plan reserves a place.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AdminMembershipAngelProgramItem {
-    pub enabled: bool,
+pub struct AdminMembershipProgramTier {
+    pub plan_id: String,
+    pub plan_code: String,
+    pub name: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub rank: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub max_members: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub member_count: i64,
+}
+
+/// Tenant-scoped qualification program read model for operators.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminMembershipProgramItem {
+    /// Qualification audience (`angel` | `board`).
+    pub audience: String,
+    pub enabled: bool,
+    pub tiers: Vec<AdminMembershipProgramTier>,
+    pub contact: MembershipProgramContact,
     pub updated_at: String,
 }
 
@@ -1191,12 +1222,29 @@ pub struct UpdateAdminMembershipPackageGroupCommand {
     pub requested_at: String,
 }
 
-/// Update the tenant's angel-membership switch and headcount cap.
+/// Per-tier headcount update carried by the qualification program command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateAdminMembershipAngelProgramCommand {
-    pub subject: AdminMembershipSubject,
-    pub enabled: bool,
+pub struct AdminMembershipProgramTierMutation {
+    pub plan_id: String,
     pub max_members: i64,
+}
+
+/// Enterprise WeChat contact saved with a qualification program.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdminMembershipProgramContactMutation {
+    pub wecom_qr_url: Option<String>,
+    pub wecom_id: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Update one qualification program's switch and per-tier headcount caps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateAdminMembershipProgramCommand {
+    pub subject: AdminMembershipSubject,
+    pub audience: String,
+    pub enabled: bool,
+    pub tiers: Vec<AdminMembershipProgramTierMutation>,
+    pub contact: Option<AdminMembershipProgramContactMutation>,
     pub requested_at: String,
 }
 
@@ -1436,14 +1484,15 @@ pub trait AppMembershipStore {
         audience: String,
     ) -> AppMembershipReadFuture<'a, Option<AppMembershipPackageGroupItem>>;
 
-    /// Read the tenant's angel-membership program (switch, cap, headcount).
+    /// Read one qualification program (switch, per-tier caps, headcount).
     ///
-    /// A tenant without a program row reads as enabled with no cap, matching
-    /// the pre-program behavior where angel packages were always sellable.
-    fn load_angel_program<'a>(
+    /// A tenant without a program row reads as enabled, matching the
+    /// pre-program behavior where the qualification packages were sellable.
+    fn load_membership_program<'a>(
         &'a self,
         catalog_subject: AppMembershipSubject,
-    ) -> AppMembershipReadFuture<'a, AppMembershipAngelProgramItem>;
+        audience: String,
+    ) -> AppMembershipReadFuture<'a, AppMembershipProgramItem>;
 
     fn load_points_balance<'a>(
         &'a self,
@@ -1622,15 +1671,16 @@ pub trait AdminMembershipStore {
         command: DeleteAdminMembershipPackageGroupCommand,
     ) -> AdminMembershipFuture<'a, bool>;
 
-    fn load_admin_membership_angel_program<'a>(
+    fn load_admin_membership_program<'a>(
         &'a self,
         subject: AdminMembershipSubject,
-    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem>;
+        audience: String,
+    ) -> AdminMembershipFuture<'a, AdminMembershipProgramItem>;
 
-    fn update_admin_membership_angel_program<'a>(
+    fn update_admin_membership_program<'a>(
         &'a self,
-        command: UpdateAdminMembershipAngelProgramCommand,
-    ) -> AdminMembershipFuture<'a, AdminMembershipAngelProgramItem>;
+        command: UpdateAdminMembershipProgramCommand,
+    ) -> AdminMembershipFuture<'a, AdminMembershipProgramItem>;
 
     fn create_admin_membership_package<'a>(
         &'a self,

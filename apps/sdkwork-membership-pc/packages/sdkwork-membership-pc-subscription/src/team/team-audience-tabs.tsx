@@ -1,7 +1,7 @@
-import { Award, Building2, UserRound } from "lucide-react";
+import { Award, Building2, UserRound, UsersRound } from "lucide-react";
 
 /** Which subscription audience the catalog page presents. */
-export type SdkworkSubscriptionAudience = "personal" | "team" | "angel";
+export type SdkworkSubscriptionAudience = "personal" | "team" | "angel" | "board";
 
 /** Optional copy overrides for the audience switch. */
 export interface SdkworkSubscriptionAudienceLabels {
@@ -13,6 +13,8 @@ export interface SdkworkSubscriptionAudienceLabels {
   team?: string;
   /** Angel tab label. */
   angel?: string;
+  /** Private board tab label. */
+  board?: string;
 }
 
 export interface SdkworkSubscriptionAudienceTabsProps {
@@ -33,6 +35,7 @@ const DEFAULT_AUDIENCES: readonly SdkworkSubscriptionAudience[] = ["personal", "
 
 const AUDIENCE_ICONS = {
   angel: Award,
+  board: UsersRound,
   personal: UserRound,
   team: Building2,
 } as const;
@@ -71,7 +74,9 @@ export function SdkworkSubscriptionAudienceTabs({
             ? labels?.personal ?? translate("token_plan.audience.personal", "个人订阅")
             : audience === "team"
               ? labels?.team ?? translate("token_plan.audience.team", "团队订阅")
-              : labels?.angel ?? translate("token_plan.audience.angel", "天使会员");
+              : audience === "angel"
+                ? labels?.angel ?? translate("token_plan.audience.angel", "天使会员")
+                : labels?.board ?? translate("token_plan.audience.board", "私董会会员");
           return (
             <button
               aria-selected={isActive}

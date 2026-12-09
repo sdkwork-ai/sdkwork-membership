@@ -21,11 +21,17 @@ import {
   type SdkworkSubscriptionCatalogTranslate,
 } from "../subscription-catalog-host";
 import type { SdkworkSubscriptionCatalogAngelProps } from "../subscription-catalog-angel";
+import type { SdkworkSubscriptionCatalogBoardProps } from "../subscription-catalog-board";
 import {
   SdkworkAngelSubscriptionSurface,
   loadSdkworkAngelProgram,
   type SdkworkAngelProgram,
 } from "../angel";
+import {
+  SdkworkBoardSubscriptionSurface,
+  loadSdkworkBoardProgram,
+  type SdkworkBoardProgram,
+} from "../board";
 import type { SdkworkSubscriptionPurchaseResult } from "../subscription-service";
 import {
   SdkworkSubscriptionAudienceTabs,
@@ -38,6 +44,8 @@ import {
 export interface SdkworkSubscriptionCatalogPageProps extends SdkworkSubscriptionCatalogHostPageProps {
   /** Angel-membership capability; omitting it keeps the personal/team tabs. */
   angel?: SdkworkSubscriptionCatalogAngelProps;
+  /** Private-board capability; omitting it keeps the other audiences only. */
+  board?: SdkworkSubscriptionCatalogBoardProps;
   catalogController?: SdkworkSubscriptionCatalogController;
 }
 
@@ -62,6 +70,7 @@ function redirectToDefaultLogin(): void {
 
 export function SdkworkSubscriptionCatalogPage({
   angel,
+  board,
   catalogController: catalogControllerProp,
   checkoutPort,
   components,
@@ -133,6 +142,8 @@ export function SdkworkSubscriptionCatalogPage({
   const [audience, setAudience] = useState<SdkworkSubscriptionAudience>("personal");
   const [angelProgram, setAngelProgram] = useState<SdkworkAngelProgram | null>(null);
   const [angelRefreshToken, setAngelRefreshToken] = useState(0);
+  const [boardProgram, setBoardProgram] = useState<SdkworkBoardProgram | null>(null);
+  const [boardRefreshToken, setBoardRefreshToken] = useState(0);
   const translateTeamCopy = useMemo<SdkworkSubscriptionCatalogTranslate>(
     () => team?.translate ?? ((key, defaultValue) => String(t(key, defaultValue ?? key))),
     [t, team?.translate],
@@ -168,10 +179,15 @@ export function SdkworkSubscriptionCatalogPage({
     if (angel && angelProgram?.enabled) {
       next.push("angel");
     }
+    if (board && boardProgram?.enabled) {
+      next.push("board");
+    }
     return next;
-  }, [angel, angelProgram?.enabled, team]);
+  }, [angel, angelProgram?.enabled, board, boardProgram?.enabled, team]);
   const isAngelAudience = audience === "angel" && angelProgram !== null && audiences.includes("angel");
+  const isBoardAudience = audience === "board" && boardProgram !== null && audiences.includes("board");
   const translateAngelCopy = angel?.translate ?? translateTeamCopy;
+  const translateBoardCopy = board?.translate ?? translateTeamCopy;
 
   useEffect(() => {
     if (!state.isBootstrapped && !state.isLoading) {
@@ -196,6 +212,22 @@ export function SdkworkSubscriptionCatalogPage({
   }, [angel, angelRefreshToken]);
 
   useEffect(() => {
+    if (!board) {
+      setBoardProgram(null);
+      return undefined;
+    }
+    let active = true;
+    void loadSdkworkBoardProgram().then((program) => {
+      if (active) {
+        setBoardProgram(program);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [board, boardRefreshToken]);
+
+  useEffect(() => {
     if (!audiences.includes(audience)) {
       setAudience("personal");
     }
@@ -205,7 +237,10 @@ export function SdkworkSubscriptionCatalogPage({
     if (audience === "angel" && angel) {
       setAngelRefreshToken((current) => current + 1);
     }
-  }, [angel, audience]);
+    if (audience === "board" && board) {
+      setBoardRefreshToken((current) => current + 1);
+    }
+  }, [angel, audience, board]);
 
   function openCheckoutForPlan(
     packageId: string,
@@ -287,15 +322,15 @@ export function SdkworkSubscriptionCatalogPage({
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      const failureMessage = message.includes("angel_program_full")
+      const failureMessage = message.includes("membership_tier_full")
         ? t(
-          "token_plan.angel.soldOutHint",
-          "当前天使会员人数已达到管理员设置的上限，请联系平台了解后续批次。",
+          "token_plan.program.tierFull",
+          "该等级名额已满，其他等级仍可购买。请联系平台了解后续批次。",
         )
-        : message.includes("angel_program_disabled")
+        : message.includes("membership_program_disabled")
           ? t(
-            "token_plan.angel.disabledHint",
-            "天使会员当前未开放购买，请联系平台管理员。",
+            "token_plan.program.disabled",
+            "该项目当前未开放购买，请联系平台管理员。",
           )
           : message;
       handleNotify(
@@ -324,11 +359,14 @@ export function SdkworkSubscriptionCatalogPage({
     }
 
     completedPaymentKeyRef.current = paymentKey;
-    const isAngelPurchase = selectedCheckoutPlan.membershipTierKey.startsWith("angel-");
-    if (isAngelPurchase) {
-      // An angel purchase grants an investor qualification, not a compute
-      // membership tier, so it must not overwrite the current tier projection.
-      setAngelRefreshToken((current) => current + 1);
+    const tierKey = selectedCheckoutPlan.membershipTierKey;
+    if (tierKey.startsWith("angel-") || tierKey.startsWith("board-")) {
+      // Qualification purchases never overwrite the compute membership tier.
+      if (tierKey.startsWith("angel-")) {
+        setAngelRefreshToken((current) => current + 1);
+      } else {
+        setBoardRefreshToken((current) => current + 1);
+      }
     } else {
       handleMembershipTierUpdated(
         selectedCheckoutPlan.membershipTierKey,
@@ -364,7 +402,7 @@ export function SdkworkSubscriptionCatalogPage({
           <SdkworkSubscriptionAudienceTabs
             active={audience}
             audiences={audiences}
-            labels={{ ...(team?.labels ?? {}), ...(angel?.labels ?? {}) }}
+            labels={{ ...(team?.labels ?? {}), ...(angel?.labels ?? {}), ...(board?.labels ?? {}) }}
             onChange={setAudience}
             translate={translateTeamCopy}
           />
@@ -390,19 +428,38 @@ export function SdkworkSubscriptionCatalogPage({
         />
       ) : null}
 
+      {isBoardAudience && boardProgram ? (
+        <SdkworkBoardSubscriptionSurface
+          onSelectPackage={(selection) => {
+            openCheckoutForPlan(
+              selection.packageId,
+              selection.membershipTierKey,
+              selection.name,
+              selection.priceLabel,
+              selection.packageNumericId,
+              selection.originalPriceLabel,
+              selection.periodLabel,
+            );
+          }}
+          program={boardProgram}
+          refreshToken={boardRefreshToken}
+          translate={translateBoardCopy}
+        />
+      ) : null}
+
       {isTeamAudience && teamRuntime ? (
         <SdkworkTeamSurfaceProvider value={teamRuntime}>
           <SdkworkTeamSubscriptionSurface />
         </SdkworkTeamSurfaceProvider>
       ) : null}
 
-      {!isTeamAudience && !isAngelAudience && state.isLoading && !state.isBootstrapped ? (
+      {!isTeamAudience && !isAngelAudience && !isBoardAudience && state.isLoading && !state.isBootstrapped ? (
         <div className="px-6 py-12">
           <LoadingBlock label={t("loading_catalog", "正在加载套餐信息...")} />
         </div>
       ) : null}
 
-      {!isTeamAudience && !isAngelAudience && state.lastError && state.catalog === null && !state.isLoading ? (
+      {!isTeamAudience && !isAngelAudience && !isBoardAudience && state.lastError && state.catalog === null && !state.isLoading ? (
         <div className="px-6 py-12">
           <StatusNotice title={t("load_failed", "加载失败")} tone="danger">
             {state.lastError}
@@ -421,7 +478,7 @@ export function SdkworkSubscriptionCatalogPage({
         </div>
       ) : null}
 
-      {!isTeamAudience && !isAngelAudience && state.isBootstrapped && state.catalog !== null ? (
+      {!isTeamAudience && !isAngelAudience && !isBoardAudience && state.isBootstrapped && state.catalog !== null ? (
         <>
           <SubscriptionCatalogHero
             billingCycleIndex={state.billingCycleIndex}

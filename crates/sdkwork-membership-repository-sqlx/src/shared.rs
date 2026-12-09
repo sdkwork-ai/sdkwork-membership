@@ -286,6 +286,7 @@ pub(crate) fn normalize_catalog_audience(value: Option<&str>) -> String {
     match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("team") => "team".to_owned(),
         Some("angel") => "angel".to_owned(),
+        Some("board") => "board".to_owned(),
         _ => "personal".to_owned(),
     }
 }
@@ -328,6 +329,7 @@ pub(crate) fn map_membership_package_record(
     price: String,
     original_price: Option<String>,
     point_amount: i64,
+    gift_quota_amount: i64,
     duration_days: i64,
     plan_name: Option<String>,
     sort_weight: i64,
@@ -389,6 +391,7 @@ pub(crate) fn map_membership_package_record(
         original_price,
         price_unit,
         point_amount: point_amount.max(0),
+        gift_quota_amount: gift_quota_amount.max(0),
         duration_days: duration_days.max(0),
         plan_name: plan_name.or_else(|| Some(default_plan_name(rank).to_owned())),
         plan_id: plan_storage_id.clone(),
@@ -633,6 +636,8 @@ pub(crate) struct StoredMembershipPlan {
     pub qualifications: Vec<AdminMembershipQualificationItem>,
     /// Gifted platform AI quota attached to the plan; `0` means no gift.
     pub gift_quota_amount: i64,
+    /// Maximum angels admitted to this tier; `0` means no cap.
+    pub max_members: i64,
     pub rank: i64,
 }
 

@@ -134,15 +134,42 @@ export type {
   SdkworkSubscriptionCatalogAngelLabels,
   SdkworkSubscriptionCatalogAngelProps,
 } from "./subscription-catalog-angel";
+export type {
+  SdkworkSubscriptionCatalogBoardLabels,
+  SdkworkSubscriptionCatalogBoardProps,
+} from "./subscription-catalog-board";
+export {
+  SdkworkProgramContactPanel,
+  hasProgramContact,
+  mapProgramContact,
+  type SdkworkProgramContact,
+  type SdkworkProgramContactPanelProps,
+} from "./program-contact";
+export {
+  SdkworkBoardSubscriptionSurface,
+  loadSdkworkBoardCatalog,
+  loadSdkworkBoardProgram,
+  resolveBoardMembershipTierKey,
+  type SdkworkBoardBenefit,
+  type SdkworkBoardCatalog,
+  type SdkworkBoardPackage,
+  type SdkworkBoardPackageGroup,
+  type SdkworkBoardPackageSelection,
+  type SdkworkBoardProgram,
+  type SdkworkBoardProgramTier,
+  type SdkworkBoardSubscriptionSurfaceProps,
+} from "./board";
 export {
   SdkworkAngelSubscriptionSurface,
   loadSdkworkAngelCatalog,
   loadSdkworkAngelProgram,
   resolveAngelMembershipTierKey,
+  type SdkworkAngelBenefit,
   type SdkworkAngelCatalog,
   type SdkworkAngelPackage,
   type SdkworkAngelPackageGroup,
   type SdkworkAngelPackageSelection,
   type SdkworkAngelProgram,
+  type SdkworkAngelProgramTier,
   type SdkworkAngelSubscriptionSurfaceProps,
 } from "./angel";

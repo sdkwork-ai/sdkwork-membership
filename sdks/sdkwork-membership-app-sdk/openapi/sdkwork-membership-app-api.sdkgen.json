@@ -3414,14 +3414,23 @@
         "x-sdkwork-server-request-id": true
       }
     },
-    "/app/v3/api/memberships/angel_program": {
+    "/app/v3/api/memberships/programs/{audience}": {
       "get": {
         "tags": [
           "memberships"
         ],
-        "summary": "Angel membership program read.",
-        "operationId": "angelProgram.retrieve",
-        "parameters": [],
+        "summary": "Read a qualification program",
+        "operationId": "programs.retrieve",
+        "parameters": [
+          {
+            "name": "audience",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipProgramAudience"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -3439,7 +3448,7 @@
                       ],
                       "properties": {
                         "data": {
-                          "$ref": "#/components/schemas/SdkWorkResourceData_AngelProgram"
+                          "$ref": "#/components/schemas/SdkWorkResourceData_MembershipProgram"
                         }
                       }
                     }
@@ -3518,11 +3527,12 @@
         "x-sdkwork-owner": "sdkwork-membership",
         "x-sdkwork-api-authority": "sdkwork-membership-app-api",
         "x-sdkwork-domain": "commerce",
-        "x-sdkwork-resource": "memberships.angelProgram",
+        "x-sdkwork-resource": "memberships.programs",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-server-request-id": true,
-        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous",
+        "description": "Returns the sale switch, per-tier caps and remaining places, and the enterprise WeChat contact for the angel or board audience."
       }
     }
   },
@@ -4044,6 +4054,7 @@
           "audience",
           "priceUnit",
           "pointAmount",
+          "giftQuotaAmount",
           "durationDays",
           "planId",
           "planRank",
@@ -4089,6 +4100,13 @@
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
+          },
+          "giftQuotaAmount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Platform AI quota gifted with this purchase, snapshotted from the plan. Separate from `pointAmount`, which is the per-seat points allowance."
           },
           "durationDays": {
             "type": "string",
@@ -4752,9 +4770,10 @@
         "enum": [
           "personal",
           "team",
-          "angel"
+          "angel",
+          "board"
         ],
-        "description": "Catalog audience. `personal` plans serve a single user; `team` plans serve an organization with licensed seats; `angel` plans sell an angel-investor qualification to a single user. The catalog reads default to `personal` so the personal token-plan surface keeps its exact behaviour."
+        "description": "Catalog audience. `personal` plans serve a single user; `team` plans serve an organization with licensed seats; `angel` plans sell an angel-investor qualification; `board` plans sell private-board community membership. The catalog reads default to `personal` so the personal token-plan surface keeps its exact behaviour."
       },
       "MembershipPriceUnit": {
         "type": "string",
@@ -5014,51 +5033,115 @@
         ],
         "description": "Membership catalog classification. `token` covers Token Plan compute-credit plans; `community` covers circle/community membership plans; `investment` covers angel-investor qualification plans. The vocabulary is extensible via migration."
       },
-      "AppMembershipAngelProgramItem": {
+      "AppMembershipProgramItem": {
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "audience",
           "enabled",
+          "tiers",
+          "contact"
+        ],
+        "description": "Public qualification program: the audience, the sale switch, and every tier's cap, joined count, and purchasability.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/MembershipProgramAudience"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppMembershipProgramTier"
+            }
+          },
+          "contact": {
+            "$ref": "#/components/schemas/MembershipProgramContact"
+          }
+        }
+      },
+      "SdkWorkResourceData_MembershipProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "description": "Typed resource data wrapper for a qualification program.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/AppMembershipProgramItem"
+          }
+        }
+      },
+      "AppMembershipProgramTier": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planRank",
           "maxMembers",
           "memberCount",
           "purchasable"
         ],
-        "description": "Public angel membership program projection. Angel membership is a tenant-scoped program: `enabled` gates whether angel packages are sellable at all, and `maxMembers` caps how many distinct users may hold a non-expired angel subscription (0 means unlimited). Remaining places are `maxMembers - memberCount` when a cap exists.",
+        "description": "One tier in the public qualification program projection.",
         "properties": {
-          "enabled": {
-            "type": "boolean",
-            "description": "Whether angel packages may be purchased right now."
+          "planRank": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Plan rank the tier's packages carry."
           },
           "maxMembers": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
-            "description": "Maximum distinct active angel members; 0 means unlimited."
+            "description": "Maximum admitted members for this tier; 0 means no cap."
           },
           "memberCount": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
-            "description": "Distinct users whose non-expired angel subscription reserves a place."
+            "description": "Distinct users whose non-expired subscription on this plan reserves a place."
           },
           "purchasable": {
             "type": "boolean",
-            "description": "True only when the program is enabled and a place is still free."
+            "description": "True only when the program is enabled and this tier still has a free place."
           }
         }
       },
-      "SdkWorkResourceData_AngelProgram": {
+      "MembershipProgramAudience": {
+        "type": "string",
+        "enum": [
+          "angel",
+          "board"
+        ],
+        "description": "Qualification program audience. `angel` sells angel-investor tiers; `board` sells private-board community membership. Both are one-time qualification products and never compute memberships."
+      },
+      "MembershipProgramContact": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "item"
-        ],
-        "description": "Typed resource data wrapper for the angel membership program.",
+        "description": "Enterprise WeChat contact for a qualification program. Null or absent fields mean that channel is not configured.",
         "properties": {
-          "item": {
-            "$ref": "#/components/schemas/AppMembershipAngelProgramItem"
+          "wecomQrUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wecomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

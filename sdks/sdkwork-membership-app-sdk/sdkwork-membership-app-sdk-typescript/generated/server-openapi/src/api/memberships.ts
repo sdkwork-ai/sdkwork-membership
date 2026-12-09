@@ -1,10 +1,10 @@
 import { appApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AppMembershipAngelProgramItem, AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPointsBalanceResponse, AppMembershipPrivilegeUsageResponse, AppMembershipPurchaseOutcome, AppMembershipStatusResponse, CommerceOperationCommand, MembershipAudience, MembershipCategory, MembershipFeatureAccessCheckCommand, MembershipFeatureAccessCheckResult, SdkWorkCommandData, SdkWorkPageDataBenefits, SdkWorkPageDataPackageGroups, SdkWorkPageDataPackages, SdkWorkPageDataPlans, SdkWorkPageDataPointsHistory, SdkWorkPageDataTeamSeatAssignments, TeamOrganizationBindCommand, TeamSeatAssignment, TeamSeatAssignmentCommand, TeamSeatPolicyCommand, TeamSeatReconciliation, TeamSubscriptionOverview } from '../types';
+import type { AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPointsBalanceResponse, AppMembershipPrivilegeUsageResponse, AppMembershipProgramItem, AppMembershipPurchaseOutcome, AppMembershipStatusResponse, CommerceOperationCommand, MembershipAudience, MembershipCategory, MembershipFeatureAccessCheckCommand, MembershipFeatureAccessCheckResult, MembershipProgramAudience, SdkWorkCommandData, SdkWorkPageDataBenefits, SdkWorkPageDataPackageGroups, SdkWorkPageDataPackages, SdkWorkPageDataPlans, SdkWorkPageDataPointsHistory, SdkWorkPageDataTeamSeatAssignments, TeamOrganizationBindCommand, TeamSeatAssignment, TeamSeatAssignmentCommand, TeamSeatPolicyCommand, TeamSeatReconciliation, TeamSubscriptionOverview } from '../types';
 
 
-export class MembershipsAngelProgramApi {
+export class MembershipsProgramsApi {
   private client: HttpClient;
 
   constructor(client: HttpClient) {
@@ -12,9 +12,9 @@ export class MembershipsAngelProgramApi {
   }
 
 
-/** Angel membership program read. */
-  async retrieve(requestOptions?: ApiRequestOptions): Promise<AppMembershipAngelProgramItem> {
-    return this.client.request<AppMembershipAngelProgramItem>(appApiPath(`/memberships/angel_program`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'item' });
+/** Read a qualification program */
+  async retrieve(audience: MembershipProgramAudience, requestOptions?: ApiRequestOptions): Promise<AppMembershipProgramItem> {
+    return this.client.request<AppMembershipProgramItem>(appApiPath(`/memberships/programs/${serializePathParameter(audience, { name: 'audience', style: 'simple', explode: false })}`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'item' });
   }
 }
 
@@ -484,7 +484,7 @@ export class MembershipsApi {
   public readonly accessChecks: MembershipsAccessChecksApi;
   public readonly teamSubscription: MembershipsTeamSubscriptionApi;
   public readonly teamSeats: MembershipsTeamSeatsApi;
-  public readonly angelProgram: MembershipsAngelProgramApi;
+  public readonly programs: MembershipsProgramsApi;
 
   constructor(client: HttpClient) {
     this.current = new MembershipsCurrentApi(client);
@@ -498,7 +498,7 @@ export class MembershipsApi {
     this.accessChecks = new MembershipsAccessChecksApi(client);
     this.teamSubscription = new MembershipsTeamSubscriptionApi(client);
     this.teamSeats = new MembershipsTeamSeatsApi(client);
-    this.angelProgram = new MembershipsAngelProgramApi(client);
+    this.programs = new MembershipsProgramsApi(client);
   }
 
 }

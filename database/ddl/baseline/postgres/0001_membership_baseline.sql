@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS membership_plan (
     name            TEXT NOT NULL,
     rank            INTEGER NOT NULL DEFAULT 0,
     gift_quota_amount BIGINT NOT NULL DEFAULT 0,
+    max_members     INTEGER NOT NULL DEFAULT 0,
     description     TEXT,
     sort_weight     INTEGER NOT NULL DEFAULT 0,
     status          TEXT NOT NULL DEFAULT 'active',
@@ -48,8 +49,9 @@ CREATE TABLE IF NOT EXISTS membership_plan (
     CONSTRAINT pk_membership_plan PRIMARY KEY (id),
     CONSTRAINT uk_membership_plan_tenant_no UNIQUE (tenant_id, organization_id, plan_no),
     CONSTRAINT ck_membership_plan_category CHECK (category IN ('token', 'community', 'investment')),
-    CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel')),
+    CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel', 'board')),
     CONSTRAINT ck_membership_plan_gift_quota CHECK (gift_quota_amount >= 0),
+    CONSTRAINT ck_membership_plan_max_members CHECK (max_members >= 0),
     CONSTRAINT ck_membership_plan_status CHECK (status IN ('active', 'inactive', 'disabled'))
 );
 
@@ -231,7 +233,7 @@ CREATE TABLE IF NOT EXISTS membership_package_group (
     CONSTRAINT pk_membership_package_group PRIMARY KEY (id),
     CONSTRAINT uk_membership_package_group_tenant_no UNIQUE (tenant_id, organization_id, group_no),
     CONSTRAINT ck_membership_package_group_category CHECK (category IN ('token', 'community', 'investment')),
-    CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel')),
+    CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel', 'board')),
     CONSTRAINT ck_membership_package_group_status CHECK (status IN ('active', 'inactive', 'disabled')),
     CONSTRAINT ck_membership_package_group_billing_cycle CHECK (billing_cycle IS NULL OR billing_cycle IN ('once', 'day', 'week', 'month', 'quarter', 'year')),
     CONSTRAINT ck_membership_package_group_display_channel CHECK (display_channel IS NULL OR display_channel IN ('app', 'pc', 'all'))
@@ -280,7 +282,7 @@ CREATE TABLE IF NOT EXISTS membership_package (
     CONSTRAINT uk_membership_package_tenant_no UNIQUE (tenant_id, organization_id, package_no),
     CONSTRAINT ck_membership_package_discount_range CHECK (discount >= 1 AND discount <= 100),
     CONSTRAINT ck_membership_package_category CHECK (category IN ('token', 'community', 'investment')),
-    CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel')),
+    CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel', 'board')),
     CONSTRAINT ck_membership_package_price_unit CHECK (price_unit IN ('package', 'seat')),
     CONSTRAINT ck_membership_package_seat_bounds CHECK (seat_min >= 1 AND seat_max >= seat_min AND seat_max <= 10000),
     CONSTRAINT ck_membership_package_seat_points CHECK (seat_points_amount >= 0),
@@ -294,20 +296,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_package_uuid
 CREATE INDEX IF NOT EXISTS idx_membership_package_external_id
     ON membership_package (tenant_id, organization_id, external_id);
 
--- Tenant-scoped angel membership program switch and active headcount cap.
--- `max_members = 0` means no cap; `enabled = false` stops every angel sale.
-CREATE TABLE IF NOT EXISTS membership_angel_program (
+-- Tenant- and audience-scoped membership program switch. Per-tier headcount
+-- caps live on `membership_plan.max_members` (0 = no cap). `audience` is one of
+-- the qualification audiences (`angel` | `board`).
+CREATE TABLE IF NOT EXISTS membership_catalog_program (
     id              TEXT NOT NULL,
     tenant_id       TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
+    audience        TEXT NOT NULL DEFAULT 'angel',
     enabled         BOOLEAN NOT NULL DEFAULT TRUE,
-    max_members     INTEGER NOT NULL DEFAULT 0,
+    wecom_qr_url    TEXT,
+    wecom_id        TEXT,
+    contact_note    TEXT,
     version         BIGINT NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL,
-    CONSTRAINT pk_membership_angel_program PRIMARY KEY (id),
-    CONSTRAINT uk_membership_angel_program_tenant UNIQUE (tenant_id, organization_id),
-    CONSTRAINT ck_membership_angel_program_max_members CHECK (max_members >= 0)
+    CONSTRAINT pk_membership_catalog_program PRIMARY KEY (id),
+    CONSTRAINT uk_membership_catalog_program_audience UNIQUE (tenant_id, organization_id, audience),
+    CONSTRAINT ck_membership_catalog_program_audience CHECK (audience IN ('angel', 'board'))
 );
 
 CREATE TABLE IF NOT EXISTS membership_subscription (
@@ -1487,7 +1493,7 @@ ALTER TABLE membership_plan
 ALTER TABLE membership_plan
     DROP CONSTRAINT IF EXISTS ck_membership_plan_audience;
 ALTER TABLE membership_plan
-    ADD CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel'));
+    ADD CONSTRAINT ck_membership_plan_audience CHECK (audience IN ('personal', 'team', 'angel', 'board'));
 
 CREATE INDEX IF NOT EXISTS idx_membership_plan_tenant_audience
     ON membership_plan (tenant_id, organization_id, category, audience, status, sort_weight);
@@ -1498,7 +1504,7 @@ ALTER TABLE membership_package_group
 ALTER TABLE membership_package_group
     DROP CONSTRAINT IF EXISTS ck_membership_package_group_audience;
 ALTER TABLE membership_package_group
-    ADD CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel'));
+    ADD CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel', 'board'));
 
 -- =============================================================================
 -- 2. Per-seat pricing for team packages.
@@ -1519,7 +1525,7 @@ ALTER TABLE membership_package
 ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_audience;
 ALTER TABLE membership_package
-    ADD CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel'));
+    ADD CONSTRAINT ck_membership_package_audience CHECK (audience IN ('personal', 'team', 'angel', 'board'));
 ALTER TABLE membership_package
     DROP CONSTRAINT IF EXISTS ck_membership_package_price_unit;
 ALTER TABLE membership_package

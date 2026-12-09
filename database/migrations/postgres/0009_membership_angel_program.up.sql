@@ -2,10 +2,10 @@
 -- id: 0009_membership_angel_program
 -- engine: postgres
 -- module: sdkwork-membership
--- purpose: Add the tenant-scoped angel membership program switch and headcount
---   cap. The program row is a singleton per tenant: `enabled` decides whether
---   angel packages may be sold at all, and `max_members` caps how many distinct
---   users may hold an active angel subscription (0 = unlimited).
+-- purpose: Add the tenant- and audience-scoped membership program switch used
+--   by qualification catalogs (angel, private board). Per-tier headcount caps
+--   live on `membership_plan.max_members`, so the switch and the caps stay one
+--   fact each: the switch gates one program and each tier owns its own cap.
 -- reversible: true
 -- rollback: down-migration 0009_membership_angel_program.down.sql
 -- transactional: true
@@ -15,25 +15,28 @@
 
 BEGIN;
 
-CREATE TABLE IF NOT EXISTS membership_angel_program (
+CREATE TABLE IF NOT EXISTS membership_catalog_program (
     id              TEXT NOT NULL,
     tenant_id       TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
+    audience        TEXT NOT NULL DEFAULT 'angel',
     enabled         BOOLEAN NOT NULL DEFAULT TRUE,
-    max_members     INTEGER NOT NULL DEFAULT 0,
+    wecom_qr_url    TEXT,
+    wecom_id        TEXT,
+    contact_note    TEXT,
     version         BIGINT NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL,
-    CONSTRAINT pk_membership_angel_program PRIMARY KEY (id),
-    CONSTRAINT uk_membership_angel_program_tenant UNIQUE (tenant_id, organization_id),
-    CONSTRAINT ck_membership_angel_program_max_members CHECK (max_members >= 0)
+    CONSTRAINT pk_membership_catalog_program PRIMARY KEY (id),
+    CONSTRAINT uk_membership_catalog_program_audience UNIQUE (tenant_id, organization_id, audience),
+    CONSTRAINT ck_membership_catalog_program_audience CHECK (audience IN ('angel', 'board'))
 );
 
-COMMENT ON TABLE membership_angel_program IS
-    'Tenant-scoped angel membership program: sale switch and active headcount cap.';
-COMMENT ON COLUMN membership_angel_program.enabled IS
-    'When false no angel package may be purchased or listed for sale.';
-COMMENT ON COLUMN membership_angel_program.max_members IS
-    'Maximum distinct active angel members; 0 means unlimited.';
+COMMENT ON TABLE membership_catalog_program IS
+    'Tenant- and audience-scoped qualification catalog switch; tier caps live on membership_plan.max_members.';
+COMMENT ON COLUMN membership_catalog_program.audience IS
+    'Qualification audience: angel or board.';
+COMMENT ON COLUMN membership_catalog_program.enabled IS
+    'When false no package of this audience may be purchased or listed for sale.';
 
 COMMIT;

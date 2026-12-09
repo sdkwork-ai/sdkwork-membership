@@ -2830,22 +2830,31 @@
         "x-sdkwork-server-request-id": true
       }
     },
-    "/backend/v3/api/memberships/angel_program": {
+    "/backend/v3/api/memberships/programs/{audience}": {
       "get": {
         "tags": [
           "memberships"
         ],
-        "summary": "Angel membership program read.",
-        "operationId": "angelProgram.retrieve",
+        "summary": "Read a qualification program",
+        "operationId": "programs.retrieve",
         "x-sdkwork-permission": "commerce.memberships.read",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "audience",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipProgramAudience"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminMembershipAngelProgramResponse"
+                  "$ref": "#/components/schemas/AdminMembershipProgramResponse"
                 }
               }
             }
@@ -2920,25 +2929,35 @@
         "x-sdkwork-owner": "sdkwork-membership",
         "x-sdkwork-api-authority": "sdkwork-membership-backend-api",
         "x-sdkwork-domain": "commerce",
-        "x-sdkwork-resource": "memberships.angelProgram",
+        "x-sdkwork-resource": "memberships.programs",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-server-request-id": true
+        "x-sdkwork-server-request-id": true,
+        "description": "Returns the sale switch, per-tier caps and joined counts, and the enterprise WeChat contact for the angel or board audience."
       },
       "patch": {
         "tags": [
           "memberships"
         ],
-        "summary": "Angel membership program update.",
-        "operationId": "angelProgram.update",
+        "summary": "Update a qualification program",
+        "operationId": "programs.update",
         "x-sdkwork-permission": "commerce.memberships.manage",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "audience",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MembershipProgramAudience"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminMembershipAngelProgramMutation"
+                "$ref": "#/components/schemas/AdminMembershipProgramMutation"
               }
             }
           }
@@ -2949,7 +2968,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminMembershipAngelProgramResponse"
+                  "$ref": "#/components/schemas/AdminMembershipProgramResponse"
                 }
               }
             }
@@ -3024,10 +3043,11 @@
         "x-sdkwork-owner": "sdkwork-membership",
         "x-sdkwork-api-authority": "sdkwork-membership-backend-api",
         "x-sdkwork-domain": "commerce",
-        "x-sdkwork-resource": "memberships.angelProgram",
+        "x-sdkwork-resource": "memberships.programs",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-server-request-id": true
+        "x-sdkwork-server-request-id": true,
+        "description": "Updates the sale switch, per-tier caps, and enterprise WeChat contact for the angel or board audience."
       }
     }
   },
@@ -4409,9 +4429,10 @@
         "enum": [
           "personal",
           "team",
-          "angel"
+          "angel",
+          "board"
         ],
-        "description": "Membership catalog audience. `personal` catalog rows serve a single user; `team` rows serve an organization with licensed seats; `angel` rows sell an angel-investor qualification to a single user. App catalog reads default to `personal`; admin reads return every audience unless filtered."
+        "description": "Membership catalog audience. `personal` catalog rows serve a single user; `team` rows serve an organization with licensed seats; `angel` rows sell an angel-investor qualification; `board` rows sell private-board community membership. App catalog reads default to `personal`; admin reads return every audience unless filtered."
       },
       "AdminMembershipQualificationItem": {
         "type": "object",
@@ -4705,61 +4726,61 @@
           }
         ]
       },
-      "AdminMembershipAngelProgramItem": {
+      "AdminMembershipProgramItem": {
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "audience",
           "enabled",
-          "maxMembers",
-          "memberCount",
-          "updatedAt"
+          "tiers",
+          "updatedAt",
+          "contact"
         ],
-        "description": "Operator-facing angel membership program read model. Angel membership is a tenant-scoped program: `enabled` gates whether angel packages are sellable at all, and `maxMembers` caps how many distinct users may hold a non-expired angel subscription (0 means unlimited).",
+        "description": "Operator-facing qualification program: the audience, the sale switch, and every tier's cap and joined count.",
         "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/MembershipProgramAudience"
+          },
           "enabled": {
             "type": "boolean"
           },
-          "maxMembers": {
-            "type": "string",
-            "format": "int64",
-            "pattern": "^-?[0-9]+$",
-            "x-sdkwork-int64-string": true,
-            "description": "Maximum distinct active angel members; 0 means unlimited."
-          },
-          "memberCount": {
-            "type": "string",
-            "format": "int64",
-            "pattern": "^-?[0-9]+$",
-            "x-sdkwork-int64-string": true,
-            "description": "Distinct users whose non-expired angel subscription reserves a place."
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMembershipProgramTier"
+            }
           },
           "updatedAt": {
             "type": "string"
+          },
+          "contact": {
+            "$ref": "#/components/schemas/MembershipProgramContact"
           }
         }
       },
-      "AdminMembershipAngelProgramMutation": {
+      "AdminMembershipProgramMutation": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "enabled"
         ],
-        "description": "Angel membership program update. `enabled` is required because the switch must be an explicit decision; `maxMembers` defaults to 0 (no cap).",
+        "description": "Qualification program update. `enabled` is required; each optional tier entry sets that tier's cap (`0` = no cap). Omitting `tiers` changes only the switch.",
         "properties": {
           "enabled": {
-            "type": "boolean",
-            "description": "Whether angel packages may be purchased."
+            "type": "boolean"
           },
-          "maxMembers": {
-            "type": "string",
-            "format": "int64",
-            "pattern": "^-?[0-9]+$",
-            "x-sdkwork-int64-string": true,
-            "description": "Maximum distinct active angel members; 0 means unlimited."
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMembershipProgramTierMutation"
+            }
+          },
+          "contact": {
+            "$ref": "#/components/schemas/MembershipProgramContactMutation"
           }
         }
       },
-      "AdminMembershipAngelProgramResponse": {
+      "AdminMembershipProgramResponse": {
         "allOf": [
           {
             "$ref": "#/components/schemas/SdkWorkApiResponse"
@@ -4778,13 +4799,125 @@
                 ],
                 "properties": {
                   "item": {
-                    "$ref": "#/components/schemas/AdminMembershipAngelProgramItem"
+                    "$ref": "#/components/schemas/AdminMembershipProgramItem"
                   }
                 }
               }
             }
           }
         ]
+      },
+      "AdminMembershipProgramTier": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planId",
+          "planCode",
+          "name",
+          "rank",
+          "maxMembers",
+          "memberCount"
+        ],
+        "description": "One qualification tier with its per-tier headcount cap and joined count.",
+        "properties": {
+          "planId": {
+            "type": "string"
+          },
+          "planCode": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rank": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true
+          },
+          "maxMembers": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Maximum admitted members for this tier; 0 means no cap."
+          },
+          "memberCount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Distinct users whose non-expired subscription on this plan reserves a place."
+          }
+        }
+      },
+      "AdminMembershipProgramTierMutation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planId"
+        ],
+        "properties": {
+          "planId": {
+            "type": "string"
+          },
+          "maxMembers": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Maximum admitted members; 0 means no cap."
+          }
+        }
+      },
+      "MembershipProgramAudience": {
+        "type": "string",
+        "enum": [
+          "angel",
+          "board"
+        ],
+        "description": "Qualification program audience. `angel` sells angel-investor tiers; `board` sells private-board community membership. Both are one-time qualification products and never compute memberships."
+      },
+      "MembershipProgramContact": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Enterprise WeChat contact for a qualification program. Null or absent fields mean that channel is not configured.",
+        "properties": {
+          "wecomQrUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wecomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MembershipProgramContactMutation": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Enterprise WeChat contact update. Empty or omitted fields clear that channel; omitting `contact` keeps the saved contact.",
+        "properties": {
+          "wecomQrUrl": {
+            "type": "string"
+          },
+          "wecomId": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
       }
     }
   }

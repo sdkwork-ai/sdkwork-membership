@@ -59,7 +59,7 @@ The current baseline and contract initialize 21 membership capability tables.
 | `membership_purchase_fulfillment` | sdkwork-membership | Paid-order fulfillment snapshot used for refund-safe compensation |
 | `membership_purchase_refund_receipt` | sdkwork-membership | Atomic paid-purchase refund/compensation receipt |
 | `membership_coupon_subscription_revocation` | sdkwork-membership | Idempotent coupon-granted subscription revocation receipt |
-| `membership_angel_program` | sdkwork-membership | Tenant-scoped angel membership sale switch and active headcount cap |
+| `membership_catalog_program` | sdkwork-membership | Tenant- and audience-scoped qualification program switch (angel / board; per-tier caps live on `membership_plan.max_members`) and enterprise WeChat contact |
 
 The baseline does not create and seeds do not insert any of these external tables:
 

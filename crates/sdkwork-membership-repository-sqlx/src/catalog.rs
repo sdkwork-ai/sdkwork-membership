@@ -210,6 +210,7 @@ fn builtin_package_item(
         original_price: original_price.map(str::to_owned),
         price_unit: "package".to_owned(),
         point_amount,
+        gift_quota_amount: 0,
         duration_days,
         plan_name: Some(plan_name.to_owned()),
         // The demo catalog has no storage plan id; the rank is its identity.

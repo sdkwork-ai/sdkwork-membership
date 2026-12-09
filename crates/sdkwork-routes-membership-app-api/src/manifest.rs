@@ -33,7 +33,8 @@ mod tests {
             "/app/v3/api/memberships/package_groups/7/packages",
             "/app/v3/api/memberships/packages",
             "/app/v3/api/memberships/packages/9",
-            "/app/v3/api/memberships/angel_program",
+            "/app/v3/api/memberships/programs/angel",
+            "/app/v3/api/memberships/programs/board",
         ] {
             assert_eq!(
                 RouteAuth::DualTokenOrAnonymous,

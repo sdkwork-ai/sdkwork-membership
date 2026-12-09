@@ -233,69 +233,104 @@ fn angel_program_operations_are_registered_with_read_and_manage_permissions() {
     let manifest = backend_route_manifest();
 
     let read = manifest
-        .match_route("GET", "/backend/v3/api/memberships/angel_program")
+        .match_route("GET", "/backend/v3/api/memberships/programs/{audience}")
         .expect("GET angel_program must be registered in the backend route manifest");
-    assert_eq!("angelProgram.retrieve", read.operation_id);
+    assert_eq!("programs.retrieve", read.operation_id);
     assert_eq!(Some("commerce.memberships.read"), read.required_permission);
 
     let update = manifest
-        .match_route("PATCH", "/backend/v3/api/memberships/angel_program")
+        .match_route("PATCH", "/backend/v3/api/memberships/programs/{audience}")
         .expect("PATCH angel_program must be registered in the backend route manifest");
-    assert_eq!("angelProgram.update", update.operation_id);
+    assert_eq!("programs.update", update.operation_id);
     assert_eq!(
         Some("commerce.memberships.manage"),
         update.required_permission
     );
 
     assert!(
-        ADMIN_ROUTER_SOURCE.contains("/backend/v3/api/memberships/angel_program"),
+        ADMIN_ROUTER_SOURCE.contains("/backend/v3/api/memberships/programs/{audience}"),
         "the admin router must mount the angel program route",
     );
     assert!(
-        ADMIN_ROUTER_SOURCE.contains("get(retrieve_angel_program).patch(update_angel_program)"),
+        ADMIN_ROUTER_SOURCE
+            .contains("get(retrieve_membership_program).patch(update_membership_program)"),
         "the angel program route must combine the read and update handlers",
     );
 }
 
-/// `maxMembers` and `memberCount` are int64 headcounts; on the wire they must
-/// stay decimal strings so a large cap or count never rounds in the browser.
+/// The program exposes one tier entry per angel plan, and every headcount stays
+/// a decimal string so a large cap or count never rounds in the browser.
 #[test]
 fn angel_program_contract_keeps_int64_headcounts_as_strings() {
     let contract: serde_json::Value =
         serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
 
-    let update = &contract["paths"]["/backend/v3/api/memberships/angel_program"]["patch"];
-    assert_eq!("angelProgram.update", update["operationId"]);
+    let update = &contract["paths"]["/backend/v3/api/memberships/programs/{audience}"]["patch"];
+    assert_eq!("programs.update", update["operationId"]);
     assert_eq!(
         "commerce.memberships.manage",
         update["x-sdkwork-permission"]
     );
     assert_eq!(
-        "#/components/schemas/AdminMembershipAngelProgramMutation",
+        "#/components/schemas/AdminMembershipProgramMutation",
         update["requestBody"]["content"]["application/json"]["schema"]["$ref"],
     );
+    let mutation = &contract["components"]["schemas"]["AdminMembershipProgramMutation"];
+    assert_eq!("boolean", mutation["properties"]["enabled"]["type"]);
+    assert_eq!(
+        "array", mutation["properties"]["tiers"]["type"],
+        "tiers must be an array",
+    );
+    assert_eq!(
+        "#/components/schemas/AdminMembershipProgramTierMutation",
+        mutation["properties"]["tiers"]["items"]["$ref"],
+    );
+    assert_eq!(
+        "#/components/schemas/MembershipProgramContactMutation",
+        mutation["properties"]["contact"]["$ref"],
+        "the program mutation must carry the enterprise WeChat contact",
+    );
 
-    let item = &contract["components"]["schemas"]["AdminMembershipAngelProgramItem"];
+    let item = &contract["components"]["schemas"]["AdminMembershipProgramItem"];
     let required = item["required"]
         .as_array()
         .expect("angel program item required fields");
-    for field in ["enabled", "maxMembers", "memberCount", "updatedAt"] {
+    for field in ["audience", "enabled", "tiers", "contact", "updatedAt"] {
         assert!(
             required.iter().any(|value| value == field),
             "{field} must be required",
         );
     }
-    for field in ["maxMembers", "memberCount"] {
-        assert_eq!("string", item["properties"][field]["type"], "{field}");
-        assert_eq!("int64", item["properties"][field]["format"], "{field}");
+    assert_eq!(
+        "#/components/schemas/AdminMembershipProgramTier",
+        item["properties"]["tiers"]["items"]["$ref"],
+    );
+    assert_eq!(
+        "#/components/schemas/MembershipProgramContact", item["properties"]["contact"]["$ref"],
+        "the program read model must carry the enterprise WeChat contact",
+    );
+
+    let tier = &contract["components"]["schemas"]["AdminMembershipProgramTier"];
+    let tier_required = tier["required"].as_array().expect("tier required fields");
+    for field in [
+        "planId",
+        "planCode",
+        "name",
+        "rank",
+        "maxMembers",
+        "memberCount",
+    ] {
+        assert!(
+            tier_required.iter().any(|value| value == field),
+            "tier {field} must be required",
+        );
+    }
+    for field in ["rank", "maxMembers", "memberCount"] {
+        assert_eq!("string", tier["properties"][field]["type"], "{field}");
+        assert_eq!("int64", tier["properties"][field]["format"], "{field}");
         assert_eq!(
-            true, item["properties"][field]["x-sdkwork-int64-string"],
+            true, tier["properties"][field]["x-sdkwork-int64-string"],
             "{field} must declare x-sdkwork-int64-string",
         );
     }
-    assert_eq!(
-        "boolean",
-        contract["components"]["schemas"]["AdminMembershipAngelProgramMutation"]["properties"]
-            ["enabled"]["type"],
-    );
 }
