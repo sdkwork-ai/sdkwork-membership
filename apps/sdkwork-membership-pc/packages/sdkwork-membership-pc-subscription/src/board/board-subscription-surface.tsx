@@ -81,11 +81,26 @@ export function SdkworkBoardSubscriptionSurface({
   const hasSoldOutTier = program.enabled
     && cards.some(({ tier }) => tier !== undefined && !tier.purchasable);
 
+  /**
+   * The membership term the buyer is paying for. The catalog stores it in days
+   * (a board seat is sold for one year today, but the operator can change that
+   * in the admin console), so year-scale terms read as years and anything
+   * shorter keeps its day count instead of rounding down to a single number.
+   */
   function resolvePeriodLabel(pkg: SdkworkBoardPackage): string {
-    if (pkg.durationDays >= 365) {
-      return translate("token_plan.board.perYear", "一年期");
+    const days = pkg.durationDays;
+    if (days <= 0) {
+      return translate("token_plan.board.perTerm", "按期");
     }
-    return translate("token_plan.board.perTerm", "按期");
+    if (days >= 365 && days % 365 === 0) {
+      const years = days / 365;
+      return `${years} ${years === 1
+        ? translate("token_plan.board.yearUnitOne", "年")
+        : translate("token_plan.board.yearUnit", "年")}`;
+    }
+    return `${days} ${days === 1
+      ? translate("token_plan.board.dayUnitOne", "天")
+      : translate("token_plan.board.dayUnit", "天")}`;
   }
 
   function resolveRightLabel(benefit: SdkworkBoardBenefit): string {
@@ -110,17 +125,17 @@ export function SdkworkBoardSubscriptionSurface({
 
   return (
     <section className="mx-auto w-full max-w-7xl px-6 pb-10" data-board-subscription-surface>
-      <div className="rounded-3xl border border-indigo-200 bg-gradient-to-br from-indigo-50 to-white p-6 dark:border-indigo-500/20 dark:from-indigo-500/10 dark:to-zinc-950">
+      <div className="rounded-3xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_32%,transparent)] bg-gradient-to-br from-[color-mix(in_srgb,var(--sdk-color-brand-primary)_10%,var(--sdk-color-surface-panel))] to-[var(--sdk-color-surface-panel)] p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+            <span className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_16%,transparent)] text-[var(--sdk-color-brand-primary)]">
               <UsersRound aria-hidden="true" className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-xl font-bold text-zinc-900 dark:text-white">
+              <h2 className="text-xl font-bold text-[var(--sdk-color-text-primary)]">
                 {translate("token_plan.board.title", "私董会会员")}
               </h2>
-              <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
+              <p className="mt-1 max-w-2xl text-sm text-[var(--sdk-color-text-secondary)]">
                 {translate(
                   "token_plan.board.subtitle",
                   "加入经实名认证的私董会社群，参与闭门沙龙、同侪私董顾问与资源对接。",
@@ -128,11 +143,11 @@ export function SdkworkBoardSubscriptionSurface({
               </p>
             </div>
           </div>
-          <div className="rounded-2xl bg-white/80 px-4 py-2 text-right text-sm shadow-sm dark:bg-white/5">
-            <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+          <div className="rounded-2xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_24%,transparent)] bg-[var(--sdk-color-surface-panel)] px-4 py-2 text-right text-sm shadow-sm">
+            <div className="font-semibold text-[var(--sdk-color-brand-primary)]">
               {translate("token_plan.board.tierCaps", "名额有限")}
             </div>
-            <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+            <div className="mt-0.5 text-xs text-[var(--sdk-color-text-muted)]">
               {translate("token_plan.board.tierCapsHint", "名额售完即止")}
             </div>
           </div>
@@ -177,8 +192,10 @@ export function SdkworkBoardSubscriptionSurface({
         </div>
       ) : null}
 
+      {/* One package keeps the whole track: a lone card in a two-column grid
+       * leaves an empty second track on a wide catalog. */}
       {!isLoading && !failed && cards.length > 0 ? (
-        <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className={`mt-6 grid grid-cols-1 gap-5 ${cards.length > 1 ? "md:grid-cols-2" : ""}`}>
           {cards.map(({ pkg, tier, benefits }) => {
             const priceLabel = formatBoardPackagePrice(pkg.price, locale);
             const originalPriceLabel = pkg.originalPrice
@@ -190,54 +207,62 @@ export function SdkworkBoardSubscriptionSurface({
               : null;
             return (
               <article
-                className="flex flex-col rounded-3xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+                className="flex flex-col rounded-3xl border border-[var(--sdk-color-border-subtle)] bg-[var(--sdk-color-surface-panel)] p-6 shadow-sm"
                 data-board-package={pkg.id}
                 key={pkg.id}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-lg font-bold text-zinc-900 dark:text-white">{pkg.name}</h3>
+                  <h3 className="text-lg font-bold text-[var(--sdk-color-text-primary)]">{pkg.name}</h3>
                   {pkg.recommended ? (
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_14%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--sdk-color-brand-primary)]">
                       {translate("token_plan.board.recommended", "推荐")}
                     </span>
                   ) : null}
                 </div>
                 {pkg.description ? (
-                  <p className="mt-2 min-h-10 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-2 min-h-10 text-sm leading-relaxed text-[var(--sdk-color-text-secondary)]">
                     {pkg.description}
                   </p>
                 ) : null}
 
                 <div className="mt-4 flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-zinc-900 dark:text-white">{priceLabel}</span>
-                  <span className="text-sm text-zinc-500 dark:text-zinc-400">{resolvePeriodLabel(pkg)}</span>
+                  <span className="text-3xl font-black text-[var(--sdk-color-text-primary)]">{priceLabel}</span>
                   {originalPriceLabel ? (
-                    <span className="text-sm text-zinc-400 line-through dark:text-zinc-500">{originalPriceLabel}</span>
+                    <span className="text-sm text-[var(--sdk-color-text-muted)] line-through">{originalPriceLabel}</span>
                   ) : null}
                 </div>
 
-                <div className="mt-3 flex items-center justify-between rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-2 text-sm dark:border-indigo-500/15 dark:bg-indigo-500/5">
-                  <span className="font-medium text-indigo-800 dark:text-indigo-200">
+                {/* The term is the fact a buyer compares against the price, so it
+                 * gets its own labelled row instead of riding beside the amount. */}
+                <div className="mt-3 flex items-center justify-between rounded-2xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_22%,transparent)] bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_8%,transparent)] px-4 py-2 text-sm">
+                  <span className="font-medium text-[var(--sdk-color-text-primary)]">
+                    {translate("token_plan.board.termLabel", "会员年限")}
+                  </span>
+                  <span className="font-semibold text-[var(--sdk-color-brand-primary)]">{resolvePeriodLabel(pkg)}</span>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between rounded-2xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_22%,transparent)] bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_8%,transparent)] px-4 py-2 text-sm">
+                  <span className="font-medium text-[var(--sdk-color-text-primary)]">
                     {remaining === null
                       ? translate("token_plan.board.unlimitedSlots", "名额不限")
                       : `${translate("token_plan.board.remaining", "剩余名额")} ${remaining}`}
                   </span>
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="text-xs text-[var(--sdk-color-text-muted)]">
                     {tier && tier.maxMembers > 0
                       ? `${translate("token_plan.board.capacity", "名额上限")} ${tier.maxMembers}`
                       : translate("token_plan.board.noCap", "未设置上限")}
                   </span>
                 </div>
 
-                <ul className="mt-4 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+                <ul className="mt-4 space-y-2 text-sm text-[var(--sdk-color-text-secondary)]">
                   {benefits.map((benefit) => {
                     const included = benefit.displayValue.trim().toLowerCase() !== "none";
                     return (
                       <li className="flex items-start gap-2" key={`${pkg.id}-${benefit.key}`}>
                         {included ? (
-                          <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sdk-color-state-success)]" />
                         ) : (
-                          <Minus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />
+                          <Minus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sdk-color-text-muted)]" />
                         )}
                         <span>{resolveRightLabel(benefit)}</span>
                       </li>
@@ -245,7 +270,7 @@ export function SdkworkBoardSubscriptionSurface({
                   })}
                 </ul>
 
-                <div className="mt-4 rounded-2xl border border-zinc-100 bg-zinc-50 px-4 py-3 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
+                <div className="mt-4 rounded-2xl border border-[var(--sdk-color-border-subtle)] bg-[var(--sdk-color-surface-panel-muted)] px-4 py-3 text-sm text-[var(--sdk-color-text-secondary)]">
                   {pkg.giftQuotaAmount > 0
                     ? translate("token_plan.board.giftQuota", "赠送平台 AI 额度")
                       + ` ${pkg.giftQuotaAmount.toLocaleString(locale)}`
@@ -256,7 +281,7 @@ export function SdkworkBoardSubscriptionSurface({
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {pkg.tags.slice(0, 3).map((tag) => (
                       <span
-                        className="rounded-full border border-zinc-200 px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400"
+                        className="rounded-full border border-[var(--sdk-color-border-subtle)] px-2 py-0.5 text-xs text-[var(--sdk-color-text-muted)]"
                         key={`${pkg.id}-${tag}`}
                       >
                         {tag}
@@ -268,8 +293,8 @@ export function SdkworkBoardSubscriptionSurface({
                 <button
                   className={`mt-5 w-full rounded-full py-3 text-sm font-bold transition-colors ${
                     disabled
-                      ? "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500"
-                      : "bg-indigo-600 text-white hover:bg-indigo-700"
+                      ? "cursor-not-allowed bg-[var(--sdk-color-surface-panel-muted)] text-[var(--sdk-color-text-muted)]"
+                      : "bg-[var(--sdk-color-brand-primary)] text-[var(--sdk-color-text-inverse)] hover:bg-[var(--sdk-color-brand-primary-hover)]"
                   }`}
                   disabled={disabled}
                   onClick={() => {

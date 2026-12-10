@@ -1808,4 +1808,56 @@ mod catalog_classification_tests {
         // Audience flip on an empty plan: allowed.
         assert!(!plan_audience_change_conflicts("personal", "team", 0));
     }
+
+    /// The storefront renders the membership term from the catalog read
+    /// models, so both catalog levels must keep serving it as a camelCase
+    /// int64 string instead of forcing a hardcoded 365-day fallback.
+    #[test]
+    fn catalog_read_models_serialize_the_billing_term_for_the_wire() {
+        let package = AppMembershipPackageItem {
+            id: 811,
+            duration_days: 365,
+            recurrence_cycle: Some("once".to_owned()),
+            ..AppMembershipPackageItem::default()
+        };
+        let package_json =
+            serde_json::to_value(&package).expect("package item must serialize to JSON");
+        assert_eq!(
+            package_json
+                .get("durationDays")
+                .and_then(|value| value.as_str()),
+            Some("365")
+        );
+        assert_eq!(
+            package_json
+                .get("recurrenceCycle")
+                .and_then(|value| value.as_str()),
+            Some("once")
+        );
+        assert!(
+            package_json.get("duration_days").is_none(),
+            "the wire field is camelCase only"
+        );
+
+        let group = AppMembershipPackageGroupItem {
+            id: 801,
+            duration_days: 365,
+            billing_cycle: Some("once".to_owned()),
+            ..AppMembershipPackageGroupItem::default()
+        };
+        let group_json =
+            serde_json::to_value(&group).expect("package group item must serialize to JSON");
+        assert_eq!(
+            group_json
+                .get("durationDays")
+                .and_then(|value| value.as_str()),
+            Some("365")
+        );
+        assert_eq!(
+            group_json
+                .get("billingCycle")
+                .and_then(|value| value.as_str()),
+            Some("once")
+        );
+    }
 }

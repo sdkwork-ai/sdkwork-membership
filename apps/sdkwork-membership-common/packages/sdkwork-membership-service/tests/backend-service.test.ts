@@ -23,6 +23,10 @@ function createClient(overrides: Record<string, unknown> = {}) {
         update: vi.fn(),
         delete: vi.fn(),
       },
+      programs: {
+        retrieve: vi.fn(),
+        update: vi.fn(),
+      },
       members: {
         list: vi.fn(),
         retrieve: vi.fn(),
@@ -127,5 +131,53 @@ describe("createSdkworkMembershipBackendService", () => {
     const service = createSdkworkMembershipBackendService(createClient() as never);
 
     expect(service).not.toHaveProperty("fulfillMembershipPurchase");
+  });
+
+  it("reads and updates qualification programs by audience", async () => {
+    const client = createClient();
+    client.memberships.programs.retrieve.mockResolvedValue({
+      audience: "board",
+      enabled: true,
+      tiers: [],
+    });
+    client.memberships.programs.update.mockResolvedValue({
+      audience: "board",
+      enabled: false,
+      tiers: [],
+    });
+    const service = createSdkworkMembershipBackendService(client as never);
+    const mutation = {
+      contact: { note: "apply", wecomId: "board-ops" },
+      enabled: false,
+      tiers: [{ maxMembers: "40", planId: "plan-board" }],
+    };
+
+    const program = await service.getProgram("board");
+    const updated = await service.updateProgram("board", mutation);
+
+    expect(client.memberships.programs.retrieve).toHaveBeenCalledWith("board");
+    expect(client.memberships.programs.update).toHaveBeenCalledWith("board", mutation);
+    expect(program.audience).toBe("board");
+    expect(updated.enabled).toBe(false);
+  });
+
+  it("forwards the package audience filter to the list endpoint", async () => {
+    const client = createClient();
+    client.memberships.packages.list.mockResolvedValue({
+      items: [],
+      pageInfo: { mode: "offset", page: 1, pageSize: 20, totalItems: 0 },
+    });
+    const service = createSdkworkMembershipBackendService(client as never);
+
+    await service.listPackages({ audience: "angel", page: 1, pageSize: 20 });
+
+    expect(client.memberships.packages.list).toHaveBeenCalledWith({
+      audience: "angel",
+      page: 1,
+      pageSize: 20,
+      status: undefined,
+      packageGroupId: undefined,
+      planId: undefined,
+    });
   });
 });

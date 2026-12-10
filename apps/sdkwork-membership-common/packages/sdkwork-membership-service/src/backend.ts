@@ -8,6 +8,10 @@ import type {
   AdminMembershipPackageMutation,
   AdminMembershipPlanItem,
   AdminMembershipPlanMutation,
+  AdminMembershipProgramItem,
+  AdminMembershipProgramMutation,
+  MembershipAudience,
+  MembershipProgramAudience,
   SdkworkBackendClient as SdkworkMembershipBackendClient,
 } from "@sdkwork/membership-backend-sdk";
 
@@ -21,6 +25,10 @@ export type {
   AdminMembershipPackageMutation,
   AdminMembershipPlanItem,
   AdminMembershipPlanMutation,
+  AdminMembershipProgramItem,
+  AdminMembershipProgramMutation,
+  MembershipAudience,
+  MembershipProgramAudience,
 } from "@sdkwork/membership-backend-sdk";
 
 export const SDKWORK_MEMBERSHIP_BACKEND_DEFAULT_PAGE_SIZE = 20;
@@ -57,6 +65,8 @@ export interface MembershipMemberListQuery extends MembershipBackendListQuery {
 export interface MembershipPackageListQuery extends MembershipBackendListQuery {
   packageGroupId?: string;
   planId?: string;
+  /** Catalog audience filter (`personal` 个人 | `team` 团队 | `angel` 天使 | `board` 私董会). */
+  audience?: MembershipAudience;
 }
 
 export interface MembershipEntitlementListQuery extends MembershipBackendListQuery {
@@ -77,6 +87,11 @@ export interface SdkworkMembershipBackendService {
   createPackage(input: AdminMembershipPackageMutation): Promise<AdminMembershipPackageItem>;
   updatePackage(id: string, input: AdminMembershipPackageMutation): Promise<AdminMembershipPackageItem>;
   deletePackage(id: string): Promise<void>;
+  getProgram(audience: MembershipProgramAudience): Promise<AdminMembershipProgramItem>;
+  updateProgram(
+    audience: MembershipProgramAudience,
+    input: AdminMembershipProgramMutation,
+  ): Promise<AdminMembershipProgramItem>;
   listMembers(query?: MembershipMemberListQuery): Promise<MembershipBackendPage<AdminMembershipMemberItem>>;
   getMember(id: string): Promise<AdminMembershipMemberItem>;
   updateMemberStatus(id: string, input: AdminMembershipMemberStatusUpdate): Promise<AdminMembershipMemberItem>;
@@ -108,6 +123,8 @@ export function createSdkworkMembershipBackendService(
     createPackage: (input) => client.memberships.packages.create(input),
     updatePackage: (id, input) => client.memberships.packages.update(id, input),
     deletePackage: (id) => client.memberships.packages.delete(id),
+    getProgram: (audience) => client.memberships.programs.retrieve(audience),
+    updateProgram: (audience, input) => client.memberships.programs.update(audience, input),
     listMembers: (query) => loadPage<AdminMembershipMemberItem>(
       client.memberships.members.list(toMemberListParams(query)),
       query,
@@ -143,6 +160,7 @@ function toMemberListParams(query: MembershipMemberListQuery = {}) {
 function toPackageListParams(query: MembershipPackageListQuery = {}) {
   return {
     ...toListParams(query),
+    audience: query.audience,
     packageGroupId: normalizeOptionalText(query.packageGroupId),
     planId: normalizeOptionalText(query.planId),
   };

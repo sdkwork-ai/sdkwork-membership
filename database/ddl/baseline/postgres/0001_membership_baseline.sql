@@ -236,7 +236,8 @@ CREATE TABLE IF NOT EXISTS membership_package_group (
     CONSTRAINT ck_membership_package_group_audience CHECK (audience IN ('personal', 'team', 'angel', 'board')),
     CONSTRAINT ck_membership_package_group_status CHECK (status IN ('active', 'inactive', 'disabled')),
     CONSTRAINT ck_membership_package_group_billing_cycle CHECK (billing_cycle IS NULL OR billing_cycle IN ('once', 'day', 'week', 'month', 'quarter', 'year')),
-    CONSTRAINT ck_membership_package_group_display_channel CHECK (display_channel IS NULL OR display_channel IN ('app', 'pc', 'all'))
+    CONSTRAINT ck_membership_package_group_display_channel CHECK (display_channel IS NULL OR display_channel IN ('app', 'pc', 'all')),
+    CONSTRAINT ck_membership_package_group_duration_positive CHECK (duration_days > 0)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_package_group_uuid
@@ -288,6 +289,7 @@ CREATE TABLE IF NOT EXISTS membership_package (
     CONSTRAINT ck_membership_package_seat_points CHECK (seat_points_amount >= 0),
     CONSTRAINT ck_membership_package_team_seat_price CHECK (price_unit <> 'seat' OR audience = 'team'),
     CONSTRAINT ck_membership_package_status CHECK (status IN ('active', 'inactive', 'disabled')),
+    CONSTRAINT ck_membership_package_duration_positive CHECK (duration_days > 0),
     CONSTRAINT ck_membership_package_recurrence_cycle CHECK (recurrence_cycle IS NULL OR recurrence_cycle IN ('once', 'day', 'week', 'month', 'quarter', 'year'))
 );
 
@@ -949,6 +951,15 @@ CREATE INDEX IF NOT EXISTS idx_membership_package_group_tenant_category
 
 CREATE INDEX IF NOT EXISTS idx_membership_package_tenant_category
     ON membership_package (tenant_id, organization_id, category, status, sort_weight);
+
+-- 5c. Storefront catalog lookup: tenant + organization + audience + status +
+-- category, ordered by the sort_weight/external_id ordering the catalog query
+-- applies (post-baseline 0012_membership_package_term_guard).
+CREATE INDEX IF NOT EXISTS idx_membership_package_tenant_audience_status_sort
+    ON membership_package (tenant_id, organization_id, audience, status, category, sort_weight, external_id);
+
+CREATE INDEX IF NOT EXISTS idx_membership_package_group_tenant_audience_status_sort
+    ON membership_package_group (tenant_id, organization_id, audience, status, category, sort_weight, external_id);
 
 CREATE INDEX IF NOT EXISTS idx_membership_subscription_tenant_category
     ON membership_subscription (tenant_id, organization_id, category, status, expires_at DESC);

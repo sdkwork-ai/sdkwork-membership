@@ -78,3 +78,6 @@ tables:
   - name: membership_coupon_subscription_revocation
     lifecycle_status: active
     owner: sdkwork-membership
+  - name: membership_catalog_program
+    lifecycle_status: active
+    owner: sdkwork-membership
