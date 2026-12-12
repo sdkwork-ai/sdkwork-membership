@@ -21,7 +21,20 @@ pub(crate) fn numeric_runtime_subject_from_context(
         .ok_or_else(|| "authenticated runtime context is required".to_owned())?;
     let organization_id = match principal.organization_id() {
         None | Some("") | Some("0") => 0,
-        Some(value) => parse_non_negative_context_i64(value, "organization_id")?,
+        Some(value) => {
+            // Canonical projection: string-plane enterprise ids
+            // (`iamorg-<uuid>`) resolve to their own deterministic
+            // numeric scope instead of failing subject mapping.
+            let projected = sdkwork_utils_rust::organization_scope_id(Some(value))
+                .ok_or_else(|| {
+                    "authenticated runtime context organization_id must be a non-negative integer"
+                        .to_owned()
+                })?;
+            i64::try_from(projected).map_err(|_| {
+                "authenticated runtime context organization_id must be a non-negative integer"
+                    .to_owned()
+            })?
+        }
     };
     Ok(NumericRuntimeSubject {
         tenant_id: parse_positive_context_i64(principal.tenant_id(), "tenant_id")?,
