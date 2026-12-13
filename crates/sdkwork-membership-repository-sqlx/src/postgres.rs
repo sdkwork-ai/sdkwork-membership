@@ -1293,7 +1293,7 @@ async fn create_admin_membership_plan(
     .bind(&command.input.status)
     .bind(&command.requested_at)
     .bind(&command.input.audience)
-    .bind(command.input.gift_quota_amount)
+    .bind(command.input.gift_quota_points)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to create membership plan", error))?;
@@ -1440,7 +1440,7 @@ async fn update_admin_membership_plan(
     .bind(&tenant_id)
     .bind(&command.input.audience)
     .bind(&organization_id)
-    .bind(command.input.gift_quota_amount)
+    .bind(command.input.gift_quota_points)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to update membership plan", error))?;
@@ -3226,7 +3226,7 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
                 },
                 benefits: Vec::new(),
                 qualifications: Vec::new(),
-                gift_quota_amount: integer_cell(row, "gift_quota_amount").max(0),
+                gift_quota_points: integer_cell(row, "gift_quota_amount").max(0),
                 package_count: integer_cell(row, "package_count"),
                 billing_cycles: canonical_billing_cycles_cell(row, "billing_cycles"),
                 description: optional_string_cell(row, "description"),
@@ -3776,7 +3776,7 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
         // organization subscription with licensed seats; `angel` plans create
         // a user subscription that issues an investor qualification.
         let audience = normalize_catalog_audience(Some(&string_cell(row, "audience")));
-        let gift_quota_amount = integer_cell(row, "gift_quota_amount").max(0);
+        let gift_quota_points = integer_cell(row, "gift_quota_amount").max(0);
         let max_members = integer_cell(row, "max_members").max(0);
         let plan = grouped
             .entry(id_text.clone())
@@ -3797,7 +3797,7 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
                 },
                 benefits: Vec::new(),
                 qualifications: Vec::new(),
-                gift_quota_amount,
+                gift_quota_points,
                 max_members,
                 rank,
             });
@@ -4686,7 +4686,7 @@ async fn load_points_history(
 
 fn map_points_history_item(row: &sqlx::postgres::PgRow) -> AppMembershipPointsHistoryItem {
     let amount = parse_points_amount(&string_cell(row, "amount"));
-    let after_balance = parse_points_amount(&string_cell(row, "balance_after"));
+    let balance_after_points = parse_points_amount(&string_cell(row, "balance_after"));
     let direction = string_cell(row, "direction").to_ascii_lowercase();
     let signed_amount = if direction == "debit" || direction == "out" {
         -amount
@@ -4696,9 +4696,9 @@ fn map_points_history_item(row: &sqlx::postgres::PgRow) -> AppMembershipPointsHi
     AppMembershipPointsHistoryItem {
         id: string_cell(row, "id"),
         change_type: string_cell(row, "business_type"),
-        change_amount: signed_amount,
-        before_balance: Some(after_balance - signed_amount),
-        after_balance,
+        change_points: signed_amount,
+        balance_before_points: Some(balance_after_points - signed_amount),
+        balance_after_points,
         source_type: string_cell(row, "source_type"),
         remark: optional_string_cell(row, "remark"),
         created_at: optional_string_cell(row, "created_at"),
@@ -6304,14 +6304,14 @@ async fn insert_entitlements(
     // an operator does configure a gift, it lands in the same `ai_quota`
     // account as any plan-declared quota benefit, through its own slot so the
     // two grants can never collide.
-    if matches!(plan.audience.as_str(), "angel" | "board") && plan.gift_quota_amount > 0 {
+    if matches!(plan.audience.as_str(), "angel" | "board") && plan.gift_quota_points > 0 {
         insert_entitlement_grant_record(
             tx,
             command,
             binding,
             "gift_quota",
             &membership_benefit_definition_id_for_code("ai_quota"),
-            &plan.gift_quota_amount.to_string(),
+            &plan.gift_quota_points.to_string(),
             expires_at,
         )
         .await?;

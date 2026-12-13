@@ -379,7 +379,7 @@ pub struct AppMembershipPackageItem {
     /// Diamond 100,000) on the purchase card; it is separate from
     /// `point_amount`, which is the per-seat points allowance.
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    pub gift_quota_amount: i64,
+    pub gift_quota_points: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub duration_days: i64,
     pub plan_name: Option<String>,
@@ -479,11 +479,11 @@ pub struct AppMembershipPointsHistoryItem {
     pub id: String,
     pub change_type: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    pub change_amount: i64,
+    pub change_points: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
-    pub before_balance: Option<i64>,
+    pub balance_before_points: Option<i64>,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    pub after_balance: i64,
+    pub balance_after_points: i64,
     pub source_type: String,
     pub remark: Option<String>,
     pub created_at: Option<String>,
@@ -646,7 +646,7 @@ pub struct AdminMembershipPlanItem {
     pub qualifications: Vec<AdminMembershipQualificationItem>,
     /// Platform AI quota gifted with a purchase; `0` means no gift.
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    pub gift_quota_amount: i64,
+    pub gift_quota_points: i64,
     /// Number of non-disabled packages that sell this plan.
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub package_count: i64,
@@ -1115,7 +1115,7 @@ pub struct AdminMembershipPlanMutation {
     /// set; `Some([])` clears it.
     pub qualifications: Option<Vec<AdminMembershipQualificationItem>>,
     /// Gifted platform AI quota; non-negative and `0` by default.
-    pub gift_quota_amount: i64,
+    pub gift_quota_points: i64,
     pub status: String,
 }
 

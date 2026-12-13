@@ -98,7 +98,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
                 rank: 10,
                 benefits: None,
                 qualifications: Some(vec![qualification()]),
-                gift_quota_amount: 20_000,
+                gift_quota_points: 20_000,
                 status: "active".to_owned(),
             },
             request_id: "angel-plan-create".to_owned(),
@@ -109,7 +109,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
 
     assert_eq!(created.audience, "angel");
     assert_eq!(created.category, "investment");
-    assert_eq!(created.gift_quota_amount, 20_000);
+    assert_eq!(created.gift_quota_points, 20_000);
     assert_eq!(created.qualifications.len(), 1);
     assert_eq!(
         created.qualifications[0].code,
@@ -138,7 +138,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
                         status: "active".to_owned(),
                     },
                 ]),
-                gift_quota_amount: 0,
+                gift_quota_points: 0,
                 status: "active".to_owned(),
             },
             request_id: "angel-plan-update".to_owned(),
@@ -148,7 +148,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
         .expect("update angel plan");
 
     assert_eq!(updated.rank, 11);
-    assert_eq!(updated.gift_quota_amount, 0);
+    assert_eq!(updated.gift_quota_points, 0);
     assert_eq!(updated.qualifications.len(), 2);
     assert_eq!(
         updated.qualifications[0].code,

@@ -1378,7 +1378,7 @@ fn normalize_plan_mutation(
         rank: request.rank.unwrap_or_else(|| rank_from_plan_code(&code)),
         benefits,
         qualifications,
-        gift_quota_amount: gift_quota,
+        gift_quota_points: gift_quota,
         status: normalize_status(request.status.as_deref())?,
         code,
     })

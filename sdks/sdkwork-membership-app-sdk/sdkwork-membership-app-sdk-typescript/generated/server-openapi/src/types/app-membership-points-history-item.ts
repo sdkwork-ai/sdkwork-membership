@@ -2,9 +2,9 @@
 export interface AppMembershipPointsHistoryItem {
   id: string;
   changeType: string;
-  changeAmount: string;
-  beforeBalance?: string;
-  afterBalance: string;
+  changePoints: string;
+  balanceBeforePoints?: string;
+  balanceAfterPoints: string;
   sourceType: string;
   remark?: string;
   createdAt?: string;

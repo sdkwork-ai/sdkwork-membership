@@ -210,7 +210,7 @@ fn builtin_package_item(
         original_price: original_price.map(str::to_owned),
         price_unit: "package".to_owned(),
         point_amount,
-        gift_quota_amount: 0,
+        gift_quota_points: 0,
         duration_days,
         plan_name: Some(plan_name.to_owned()),
         // The demo catalog has no storage plan id; the rank is its identity.
@@ -561,9 +561,9 @@ pub fn builtin_points_history() -> Vec<AppMembershipPointsHistoryItem> {
     vec![AppMembershipPointsHistoryItem {
         id: "points-1".to_string(),
         change_type: "daily_reward".to_string(),
-        change_amount: 50,
-        before_balance: Some(0),
-        after_balance: 50,
+        change_points: 50,
+        balance_before_points: Some(0),
+        balance_after_points: 50,
         source_type: "system".to_string(),
         remark: Some("每日登录奖励".to_string()),
         created_at: Some("2025-01-01T08:00:00Z".to_string()),

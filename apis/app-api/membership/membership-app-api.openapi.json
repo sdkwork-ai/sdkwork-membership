@@ -4054,7 +4054,7 @@
           "audience",
           "priceUnit",
           "pointAmount",
-          "giftQuotaAmount",
+          "giftQuotaPoints",
           "durationDays",
           "planId",
           "planRank",
@@ -4101,7 +4101,7 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
           },
-          "giftQuotaAmount": {
+          "giftQuotaPoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
@@ -4272,8 +4272,8 @@
         "required": [
           "id",
           "changeType",
-          "changeAmount",
-          "afterBalance",
+          "changePoints",
+          "balanceAfterPoints",
           "sourceType"
         ],
         "description": "Membership points history item.",
@@ -4284,19 +4284,19 @@
           "changeType": {
             "type": "string"
           },
-          "changeAmount": {
+          "changePoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
           },
-          "beforeBalance": {
+          "balanceBeforePoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
           },
-          "afterBalance": {
+          "balanceAfterPoints": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",

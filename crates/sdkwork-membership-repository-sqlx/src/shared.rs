@@ -329,7 +329,7 @@ pub(crate) fn map_membership_package_record(
     price: String,
     original_price: Option<String>,
     point_amount: i64,
-    gift_quota_amount: i64,
+    gift_quota_points: i64,
     duration_days: i64,
     plan_name: Option<String>,
     sort_weight: i64,
@@ -391,7 +391,7 @@ pub(crate) fn map_membership_package_record(
         original_price,
         price_unit,
         point_amount: point_amount.max(0),
-        gift_quota_amount: gift_quota_amount.max(0),
+        gift_quota_points: gift_quota_points.max(0),
         duration_days: duration_days.max(0),
         plan_name: plan_name.or_else(|| Some(default_plan_name(rank).to_owned())),
         plan_id: plan_storage_id.clone(),
@@ -635,7 +635,7 @@ pub(crate) struct StoredMembershipPlan {
     /// Qualifications this plan grants. Empty for plans that do not grant any.
     pub qualifications: Vec<AdminMembershipQualificationItem>,
     /// Gifted platform AI quota attached to the plan; `0` means no gift.
-    pub gift_quota_amount: i64,
+    pub gift_quota_points: i64,
     /// Maximum angels admitted to this tier; `0` means no cap.
     pub max_members: i64,
     pub rank: i64,
