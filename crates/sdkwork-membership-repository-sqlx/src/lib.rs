@@ -68,6 +68,7 @@ pub use types::{
     SubmitMembershipPurchaseCommand, SubscriptionQuotaConsumptionFuture,
     SubscriptionQuotaConsumptionOutcome, SubscriptionQuotaRechargeFuture,
     SubscriptionQuotaRechargeOutcome, TeamSeatAssignment, TeamSeatReconciliation, TeamSeatsQuery,
+    AdminTeamSeatReconciliation,
     TeamSubscriptionOverview, TeamSubscriptionQuery, UpdateAdminMembershipMemberStatusCommand,
     UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
     UpdateAdminMembershipPlanCommand, UpdateAdminMembershipProgramCommand,

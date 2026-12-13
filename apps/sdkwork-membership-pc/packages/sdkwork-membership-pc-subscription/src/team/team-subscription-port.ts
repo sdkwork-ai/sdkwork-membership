@@ -533,11 +533,23 @@ export function resolveTeamOrganizationChoices(
       byOrganization.set(organizationId, membership);
     }
   }
-  return [...byOrganization.values()].map((membership) => ({
+  const choices = [...byOrganization.values()].map((membership) => ({
     organizationId: membership.organizationId.trim(),
     ...(membership.role ? { role: membership.role } : {}),
     isCurrent: membership.organizationId.trim() === currentOrganizationId,
   }));
+  // When the memberships read failed or came back empty, the overview's
+  // resolved organization is still a billing choice the buyer demonstrably
+  // belongs to — synthesizing it keeps a read failure from masquerading as
+  // "this account has no organization" (which would dead-end checkout into
+  // enterprise certification).
+  if (choices.length === 0 && currentOrganizationId) {
+    const organizationId = currentOrganizationId.trim();
+    if (organizationId.length > 0 && organizationId !== SDKWORK_TEAM_PLATFORM_ORGANIZATION_ID) {
+      return [{ organizationId, isCurrent: true }];
+    }
+  }
+  return choices;
 }
 
 /** Paged seat assignments are read in 100-row pages, bounded to 20 pages. */

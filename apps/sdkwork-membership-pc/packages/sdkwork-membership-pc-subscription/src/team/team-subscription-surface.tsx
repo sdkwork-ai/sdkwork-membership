@@ -58,6 +58,7 @@ interface TeamPlanState {
   isLoading: boolean;
   lastError: SdkworkTeamSubscriptionError | null;
   ownMemberships: readonly SdkworkTeamOwnMembership[];
+  ownMembershipsFailed: boolean;
   snapshot: SdkworkTeamSnapshot | null;
 }
 
@@ -66,6 +67,7 @@ const INITIAL_TEAM_PLAN_STATE: TeamPlanState = {
   isLoading: false,
   lastError: null,
   ownMemberships: [],
+  ownMembershipsFailed: false,
   snapshot: null,
 };
 
@@ -123,6 +125,10 @@ function useTeamPlanController() {
     const ownMemberships = membershipsResult[0].status === "fulfilled"
       ? membershipsResult[0].value
       : undefined;
+    // A failed memberships read is a distinct state from "the account has
+    // no organization": the checkout modal must say so (and offer retry)
+    // instead of routing the buyer into enterprise certification.
+    const ownMembershipsFailed = membershipsResult[0].status === "rejected";
 
     try {
       const snapshot = await loadSdkworkTeamSnapshot(port, ownMemberships);
@@ -131,6 +137,7 @@ function useTeamPlanController() {
         isLoading: false,
         lastError: null,
         ownMemberships: ownMemberships ?? current.ownMemberships,
+        ownMembershipsFailed,
         snapshot,
       }));
     } catch (error) {
@@ -142,6 +149,7 @@ function useTeamPlanController() {
             ...current,
             isBootstrapped: true,
             isLoading: false,
+            ownMembershipsFailed,
             ...(ownMemberships ? { ownMemberships } : {}),
           }
           : {
@@ -149,6 +157,7 @@ function useTeamPlanController() {
             isBootstrapped: true,
             isLoading: false,
             lastError: normalized,
+            ownMembershipsFailed,
             ...(ownMemberships ? { ownMemberships } : {}),
           }
       ));
@@ -463,6 +472,7 @@ export function SdkworkTeamSubscriptionSurface() {
       return;
     }
     setResumePackageId(undefined);
+    setConfirmationRequiresSignIn(false);
     const targets = organizationChoices.filter(
       (organization) => organization.organizationId.trim().length > 0,
     );
@@ -528,6 +538,7 @@ export function SdkworkTeamSubscriptionSurface() {
       if (decision.kind === "cancel") {
         setPendingConfirmation(null);
         setConfirmationError(null);
+        setConfirmationRequiresSignIn(false);
         return;
       }
       const target = organizationChoices.find(
@@ -541,11 +552,13 @@ export function SdkworkTeamSubscriptionSurface() {
       void run
         .then(() => {
           setPendingConfirmation(null);
+          setConfirmationRequiresSignIn(false);
         })
         .catch((error: unknown) => {
           const normalized = normalizeSdkworkTeamError(error);
           const failure = resolveTeamPlanErrorCopy(normalized.reason);
           setConfirmationError(copy(failure.key, failure.fallback));
+          setConfirmationRequiresSignIn(normalized.reason === "organization_sign_in_required");
         })
         .finally(() => {
           setConfirmationBusy(false);
@@ -645,6 +658,7 @@ export function SdkworkTeamSubscriptionSurface() {
       {pendingConfirmation ? (
         <SdkworkTeamCheckoutOrganizationModal
           amountLabel={formatTeamCnyAmount(pendingConfirmation.request.total)}
+          organizationsUnavailable={state.ownMembershipsFailed}
           {...(confirmationError === null ? {} : { errorMessage: confirmationError })}
           isBusy={confirmationBusy}
           onConfirm={handleOrganizationDecision}
@@ -818,6 +832,7 @@ export function SdkworkTeamSubscriptionSurface() {
             <div className="space-y-5">
               {isExpanding ? (
                 <SdkworkTeamPlanCards
+                  currentPlanId={overview.planId}
                   initialSeats={overview.seatsPurchased}
                   mode="expand"
                   onBuy={startCheckout}

@@ -246,7 +246,7 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
 
     // Team fulfillment binds the subscription to the IAM organization subject.
     assert!(POSTGRES_SOURCE.contains("'organization', CAST($5 AS TEXT)"));
-    assert!(POSTGRES_SOURCE.contains("NULL, 0, $19, 0, 'strict', 1"));
+    assert!(POSTGRES_SOURCE.contains("$13::timestamptz + INTERVAL '7 days', 0, $19, 0, 'strict', 1"));
     assert!(POSTGRES_SOURCE.contains("AND ms.subject_type = 'organization'"));
     assert!(POSTGRES_SOURCE.contains("AND ms.subject_id = CAST($2 AS TEXT)"));
     assert!(POSTGRES_SOURCE.contains("seat_purchase"));
@@ -700,10 +700,15 @@ fn member_removal_reconciliation_revokes_departed_members_in_one_transaction() {
         "a repeat sweep must only ever touch still-active assignments",
     );
 
-    // seats_used is decremented by the revoked count and never goes negative.
+    // seats_used is recounted from the active assignment ledger inside the
+    // same transaction, so concurrent revocations cannot drift the counter.
     assert!(
-        body.contains("SET seats_used = GREATEST(seats_used - $1, 0)"),
-        "seats_used must decrement by the revoked count and clamp at zero",
+        body.contains("SET seats_used = ("),
+        "seats_used must be recounted from the active assignment ledger",
+    );
+    assert!(
+        body.contains("SELECT COUNT(*) FROM membership_seat_assignment a"),
+        "the recount must count active assignments for this subscription",
     );
 
     // One audit row per revoked assignment with the required metadata.

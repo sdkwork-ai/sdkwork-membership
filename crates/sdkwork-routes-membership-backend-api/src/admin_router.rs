@@ -32,6 +32,7 @@ use sdkwork_membership_repository_sqlx::{
     AdminMembershipPlanMutation, AdminMembershipProgramContactMutation,
     AdminMembershipProgramTierMutation, AdminMembershipQualificationItem, AdminMembershipStore,
     AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminTeamSeatReconciliation,
     AdminUpdateTeamSeatPolicyCommand, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
     CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
     CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
@@ -1265,7 +1266,7 @@ async fn reconcile_team_seats(
                 })
                 .await
                 .map_err(map_admin_team_seat_error)?;
-            Ok(outcome)
+            Ok(AdminTeamSeatReconciliation::from(&outcome))
         }
         .await,
     )
@@ -1329,10 +1330,38 @@ fn normalize_seat_policy(value: Option<&str>) -> Result<String, ApiProblem> {
 /// `seat_management_forbidden`, ...) stays in the problem message prefix, which
 /// is what the backend consoles already surface for catalog failures.
 fn map_admin_team_seat_error(error: CommerceServiceError) -> ApiProblem {
-    ApiProblem::from_service(
-        "membership organization seat operation is unavailable",
-        error,
-    )
+    // Mirror the app surface: the business reason prefix carried on the
+    // problem `reason` field so clients never parse prose, with the HTTP
+    // kind selected by reason rather than the generic service mapping.
+    let message = error.message().to_owned();
+    let reason = message
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    match reason.as_str() {
+        "seat_management_forbidden" | "organization_scope_required" => {
+            ApiProblem::forbidden(message).with_reason(reason)
+        }
+        "team_subscription_inactive"
+        | "seat_capacity_exceeded"
+        | "seat_already_assigned"
+        | "last_seat_owner_required"
+        | "team_subscription_unbound"
+        | "team_subscription_already_unbound"
+        | "team_organization_already_subscribed"
+        | "team_subscription_already_exists"
+        | "seat_count_below_assigned" => ApiProblem::conflict(message).with_reason(reason),
+        "seat_assignment_not_found" | "team_subscription_not_found" => {
+            ApiProblem::not_found(message).with_reason(reason)
+        }
+        "not_organization_member" => ApiProblem::bad_request(message).with_reason(reason),
+        _ => ApiProblem::from_service(
+            "membership organization seat operation is unavailable",
+            error,
+        ),
+    }
 }
 
 fn parse_body<T>(body: &[u8], entity_name: &str) -> Result<T, ApiProblem>

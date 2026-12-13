@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Building2, Check, ChevronDown, Loader2, Plus, ShieldAlert } from "lucide-react";
 
 import type {
@@ -86,8 +87,23 @@ export function SdkworkTeamCheckoutOrganizationModal({
 }: SdkworkTeamCheckoutOrganizationModalProps) {
   const copy = useSdkworkTeamTranslate();
   const hasOrganizations = organizations.length > 0;
-  const current = organizations.find((organization) => organization.isCurrent);
-  const selected = current ?? organizations[0];
+  // Selection is local until the buyer presses the pay button: tapping a
+  // row must never commit the purchase (billing org + session switch) —
+  // a misclick on the wrong row would otherwise bill the wrong enterprise.
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const selected = organizations.find((organization) => organization.organizationId === pickedId)
+    ?? organizations.find((organization) => organization.isCurrent)
+    ?? organizations[0];
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !isBusy) {
+        onConfirm({ kind: "cancel" });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isBusy, onConfirm]);
 
   return (
     <div
@@ -95,6 +111,11 @@ export function SdkworkTeamCheckoutOrganizationModal({
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-6"
       data-team-organization-confirmation
       data-team-organization-count={organizations.length}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isBusy) {
+          onConfirm({ kind: "cancel" });
+        }
+      }}
       role="dialog"
     >
       <div className="w-full max-w-lg overflow-hidden rounded-t-2xl bg-white shadow-xl sm:rounded-2xl dark:bg-zinc-950">
@@ -143,7 +164,7 @@ export function SdkworkTeamCheckoutOrganizationModal({
                         data-team-organization-option={organization.organizationId}
                         disabled={isBusy}
                         onClick={() => {
-                          onConfirm({ kind: "selected", organizationId: organization.organizationId });
+                          setPickedId(organization.organizationId);
                         }}
                         type="button"
                       >

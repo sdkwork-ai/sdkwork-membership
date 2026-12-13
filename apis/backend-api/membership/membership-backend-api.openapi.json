@@ -4315,6 +4315,7 @@
           "seatPolicy",
           "autoAssignSeat",
           "ownerUserId",
+          "organizationBindingStatus",
           "createdAt",
           "updatedAt"
         ],
@@ -4379,6 +4380,14 @@
           "ownerUserId": {
             "type": "string",
             "description": "IAM user id of the subscription owner."
+          },
+          "organizationBindingStatus": {
+            "type": "string",
+            "enum": [
+              "bound",
+              "unbound"
+            ],
+            "description": "`bound` licenses the named organization; `unbound` is paid but awaiting organization binding (organizationId is empty)."
           },
           "createdAt": {
             "type": "string",

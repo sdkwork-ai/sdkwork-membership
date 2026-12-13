@@ -108,6 +108,7 @@ pub fn success_json_with_status<T: Serialize>(
 pub struct ApiProblem {
     message: String,
     kind: WebFrameworkErrorKind,
+    reason: Option<String>,
 }
 
 impl ApiProblem {
@@ -115,13 +116,20 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::BadRequest,
+            reason: None,
         }
+    }
+
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
     }
 
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::MissingCredentials,
+            reason: None,
         }
     }
 
@@ -130,6 +138,7 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::Forbidden,
+            reason: None,
         }
     }
 
@@ -137,6 +146,7 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::NotFound,
+            reason: None,
         }
     }
 
@@ -144,6 +154,7 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::Conflict,
+            reason: None,
         }
     }
 
@@ -151,6 +162,7 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::InternalServerError,
+            reason: None,
         }
     }
 
@@ -158,6 +170,7 @@ impl ApiProblem {
         Self {
             message: message.into(),
             kind: WebFrameworkErrorKind::DependencyUnavailable,
+            reason: None,
         }
     }
 
@@ -183,7 +196,7 @@ impl ApiProblem {
             retry_after_seconds: None,
             auth_profile: None,
             failed_stage: None,
-            reason: None,
+            reason: self.reason.clone(),
         }
     }
 

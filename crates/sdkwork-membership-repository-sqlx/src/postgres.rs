@@ -331,6 +331,40 @@ ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1
 "#;
 
+/// Team subscriptions are organization-subject rows, so purchase validation
+/// for the team audience must look them up by organization subject — the
+/// user-scoped query above can never find them, which made every team
+/// renew/upgrade fail validation after payment.
+const LOAD_TEAM_MEMBERSHIP_FOR_VALIDATION: &str = r#"
+SELECT
+    m.id AS membership_id,
+    m.plan_id AS plan_storage_id,
+    m.status,
+    CAST(m.starts_at AS TEXT) AS starts_at,
+    CAST(m.expires_at AS TEXT) AS expires_at,
+    l.plan_no AS plan_no,
+    l.name AS plan_name,
+    COALESCE(l.audience, 'personal') AS audience,
+    CAST(l.rank AS INTEGER) AS rank,
+    CAST(COALESCE(pkg.price_amount, '0') AS TEXT) AS total_spent,
+    CAST(COALESCE(m.seats_used, 0) AS INTEGER) AS seats_used,
+    CAST(COALESCE(m.seats_purchased, 0) AS INTEGER) AS seats_purchased,
+    COALESCE(m.seat_policy, 'strict') AS seat_policy
+FROM membership_subscription m
+LEFT JOIN membership_plan l
+    ON l.id = m.plan_id
+LEFT JOIN membership_package pkg
+    ON pkg.id = m.package_id
+WHERE m.tenant_id = CAST($1 AS TEXT)
+  AND m.subject_type = 'organization'
+  AND m.organization_binding_status = 'bound'
+  AND (m.subject_id = CAST($2 AS TEXT) OR m.organization_id = CAST($3 AS TEXT))
+  AND m.status IN ('pending_activation', 'active', 'grace_period')
+  AND COALESCE(l.audience, 'personal') = 'team'
+ORDER BY m.expires_at DESC, m.created_at DESC, m.id DESC
+LIMIT 1
+"#;
+
 const LOAD_POINTS_BALANCE: &str = r#"
 SELECT
     CAST(available_amount AS TEXT) AS available_amount,
@@ -2261,6 +2295,7 @@ async fn list_admin_team_subscriptions(
             ms.seat_policy,
             CAST(COALESCE(ms.auto_assign_seat, 1) AS INTEGER) AS auto_assign_seat,
             ms.owner_user_id,
+            COALESCE(ms.organization_binding_status, 'bound') AS organization_binding_status,
             CAST(ms.created_at AS TEXT) AS created_at,
             CAST(ms.updated_at AS TEXT) AS updated_at
         FROM membership_subscription ms
@@ -2315,6 +2350,7 @@ async fn list_admin_team_subscriptions(
                 },
                 auto_assign_seat: integer_cell(row, "auto_assign_seat") != 0,
                 owner_user_id: string_cell(row, "owner_user_id"),
+                organization_binding_status: string_cell(row, "organization_binding_status"),
                 created_at: string_cell(row, "created_at"),
                 updated_at: string_cell(row, "updated_at"),
             }
@@ -2468,6 +2504,7 @@ async fn load_admin_team_subscription(
             ms.seat_policy,
             CAST(COALESCE(ms.auto_assign_seat, 1) AS INTEGER) AS auto_assign_seat,
             ms.owner_user_id,
+            COALESCE(ms.organization_binding_status, 'bound') AS organization_binding_status,
             CAST(ms.created_at AS TEXT) AS created_at,
             CAST(ms.updated_at AS TEXT) AS updated_at
         FROM membership_subscription ms
@@ -2476,7 +2513,11 @@ async fn load_admin_team_subscription(
           AND ms.category = 'token'
           AND ms.subject_type = 'organization'
           AND ms.subject_id = CAST($2 AS TEXT)
-        ORDER BY ms.created_at DESC, ms.id DESC
+        -- Current-subscription resolution shared with the app readers:
+        -- latest expiry wins, then latest creation. (The paginated admin
+        -- list above keeps creation order; this LIMIT 1 read must name
+        -- the same subscription the app surface licenses seats against.)
+        ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
         LIMIT 1
         "#,
     )
@@ -2506,6 +2547,7 @@ async fn load_admin_team_subscription(
             },
             auto_assign_seat: integer_cell(row, "auto_assign_seat") != 0,
             owner_user_id: string_cell(row, "owner_user_id"),
+            organization_binding_status: string_cell(row, "organization_binding_status"),
             created_at: string_cell(row, "created_at"),
             updated_at: string_cell(row, "updated_at"),
         }
@@ -4718,6 +4760,9 @@ struct CurrentMembership {
     starts_at: String,
     expires_at: String,
     total_spent: String,
+    seats_used: i64,
+    seats_purchased: i64,
+    seat_policy: String,
     benefits: Vec<AppMembershipBenefitItem>,
 }
 
@@ -4770,6 +4815,10 @@ fn map_membership(row: &sqlx::postgres::PgRow) -> CurrentMembership {
             "membership membership total spent",
         )
         .unwrap_or_else(|_| "0.00".to_owned()),
+        seats_used: integer_cell(row, "seats_used"),
+        seats_purchased: integer_cell(row, "seats_purchased"),
+        seat_policy: optional_string_cell(row, "seat_policy")
+            .unwrap_or_else(|| "strict".to_owned()),
         benefits: Vec::new(),
     }
 }
@@ -4810,15 +4859,65 @@ async fn reserve_membership_purchase(
     if matches!(plan.audience.as_str(), "angel" | "board") {
         enforce_membership_program(tx, command.subject, &plan).await?;
     }
-    let current =
-        load_current_membership_for_validation(&mut **tx, command.subject, Some(&plan.audience))
-            .await?;
+    let current = load_current_membership_for_validation(
+        &mut **tx,
+        command.subject,
+        Some(&plan.audience),
+        command.organization_subject_id.as_deref(),
+    )
+    .await?;
     let membership_active = current
         .as_ref()
         .map(|item| {
-            item.rank > 0 && item.status != "expired" && !membership_expired(&item.expires_at)
+            item.rank > 0
+                && item.status != "expired"
+                && (item.status == "grace_period" || !membership_expired(&item.expires_at))
         })
         .unwrap_or(false);
+    // Renew/upgrade seat counts are the new term's total. An omitted
+    // quantity arrives as 1 (the order router default and the direct app
+    // surface both hardcode it), so for teams that means "keep the current
+    // pool" rather than silently shrinking a 20-seat pool to one seat; an
+    // explicit quantity greater than 1 is the new total.
+    let effective_seats = if plan.audience == "team"
+        && (command.action.eq_ignore_ascii_case("renew")
+            || command.action.eq_ignore_ascii_case("upgrade"))
+    {
+        match current.as_ref() {
+            Some(item) if command.seats <= 1 && item.seats_purchased > 1 => item.seats_purchased,
+            _ => command.seats,
+        }
+    } else {
+        command.seats
+    };
+    // One bound team subscription per organization: a fresh `purchase`
+    // against an organization that already holds one would silently orphan
+    // the existing seat pool (reads pick a single current row). Renew or
+    // add seats instead. The unbound-per-buyer guard lives in persist.
+    if plan.audience == "team"
+        && command.action.eq_ignore_ascii_case("purchase")
+        && current.is_some()
+    {
+        return Err(CommerceServiceError::conflict(
+            "team_subscription_already_exists: the organization already has an active team subscription; use renew or add_seats",
+        ));
+    }
+    // Renew/upgrade seat counts are the new term's total. Under the strict
+    // policy a total below the assigned count can never be fulfilled
+    // (the DB check ties seats_used to seats_purchased), so refuse it here
+    // instead of inflating the pool beyond what was paid for.
+    if plan.audience == "team"
+        && (command.action.eq_ignore_ascii_case("renew")
+            || command.action.eq_ignore_ascii_case("upgrade"))
+    {
+        if let Some(item) = current.as_ref() {
+            if item.seat_policy == "strict" && effective_seats < item.seats_used {
+                return Err(CommerceServiceError::conflict(
+                    "seat_count_below_assigned: the new seat count is below the currently assigned seats; release seats first or renew with at least the assigned count",
+                ));
+            }
+        }
+    }
     let current_rank = current.as_ref().map(|item| item.rank).unwrap_or(0);
     validate_membership_purchase_action(
         &command.action,
@@ -4828,6 +4927,9 @@ async fn reserve_membership_purchase(
         plan.rank,
         &plan.audience,
     )?;
+    let mut effective_command = command.clone();
+    effective_command.seats = effective_seats;
+    let command = &effective_command;
     let binding = resolve_membership_purchase_binding(
         command,
         current.as_ref().map(|item| item.snapshot()),
@@ -4889,11 +4991,20 @@ async fn load_current_membership_for_validation<'e, E>(
     executor: E,
     subject: AppMembershipSubject,
     target_audience: Option<&str>,
+    organization_subject_id: Option<&str>,
 ) -> AppMembershipResult<Option<CurrentMembership>>
 where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
     let row = match target_audience {
+        Some("team") => {
+            sqlx::query(LOAD_TEAM_MEMBERSHIP_FOR_VALIDATION)
+                .bind(subject.tenant_id)
+                .bind(organization_subject_id.unwrap_or_default())
+                .bind(subject.organization_id)
+                .fetch_optional(executor)
+                .await
+        }
         Some(audience) => {
             sqlx::query(LOAD_MEMBERSHIP_FOR_AUDIENCE)
                 .bind(subject.tenant_id)
@@ -5379,6 +5490,7 @@ async fn load_seat_expansion_subscription(
           AND ms.subject_type = 'organization'
           AND ms.subject_id = CAST($2 AS TEXT)
           AND ms.status IN ('active', 'grace_period')
+          AND (ms.plan_id = CAST($3 AS TEXT) OR ms.package_id = CAST($4 AS TEXT))
         ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
         LIMIT 1
         FOR UPDATE
@@ -5386,6 +5498,8 @@ async fn load_seat_expansion_subscription(
     )
     .bind(tenant_id)
     .bind(organization_subject_id)
+    .bind(plan_storage_id)
+    .bind(package_storage_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {
@@ -6005,8 +6119,14 @@ async fn persist_membership_subscription(
     };
     // Binding writes the real organization scope; an unbound row keeps the
     // platform scope until POST /team/subscription/bind consumes it.
+    // Bound team rows store the canonical organization subject string in
+    // both subject_id and organization_id, so every later join/filter on
+    // either column agrees regardless of how the row was born. (The numeric
+    // projection of an `iamorg-` id is a subject-struct concern only.)
     let subscription_organization_id = if unbound {
         "0".to_owned()
+    } else if team {
+        organization_subject_id.clone()
     } else {
         command.subject.organization_id.to_string()
     };
@@ -6054,7 +6174,7 @@ async fn persist_membership_subscription(
                 VALUES
                     ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), $18, $4, 'organization', CAST($5 AS TEXT),
                      CAST($6 AS TEXT), $7, $8, $9, $10, $11, 'pending_activation', $12::timestamptz, $13::timestamptz,
-                     NULL, 0, $19, 0, 'strict', 1, $20, $14, $15, $16::timestamptz, $17::timestamptz)
+                     $13::timestamptz + INTERVAL '7 days', 0, $19, 0, 'strict', 1, $20, $14, $15, $16::timestamptz, $17::timestamptz)
                 "#,
             )
             .bind(&binding.membership_uuid)
@@ -6128,17 +6248,18 @@ async fn persist_membership_subscription(
                 status = 'pending_activation',
                 starts_at = CASE WHEN $6 THEN starts_at ELSE $7::timestamptz END,
                 expires_at = $8::timestamptz,
+                grace_until = $8::timestamptz + INTERVAL '7 days',
                 request_no = $9,
                 idempotency_key = $10,
                 category = $16,
                 seats_purchased = CASE
-                    WHEN $17 THEN GREATEST($18, seats_used, 1)
+                    WHEN $17 THEN $18
                     ELSE seats_purchased
                 END,
                 updated_at = $11::timestamptz
             WHERE id = $12
               AND tenant_id = CAST($13 AS TEXT)
-              AND (organization_id = '0' OR organization_id = CAST($14 AS TEXT))
+              AND (organization_id = '0' OR organization_id = CAST($14 AS TEXT) OR subject_id = CAST($15 AS TEXT))
               AND subject_type = $19
               AND subject_id = CAST($15 AS TEXT)
               AND organization_binding_status = 'bound'
@@ -6625,7 +6746,9 @@ async fn expire_due_memberships_in_tx(
     let due_rows = sqlx::query(
         r#"
         SELECT m.id, m.tenant_id, m.organization_id, m.owner_user_id, m.plan_id,
-               m.status, m.source_order_id, CAST(m.expires_at AS TEXT) AS expires_at
+               m.status, m.source_order_id, CAST(m.expires_at AS TEXT) AS expires_at,
+               CAST(COALESCE(m.grace_until, m.expires_at + INTERVAL '7 days') AS TEXT) AS grace_until,
+               (COALESCE(m.grace_until, m.expires_at + INTERVAL '7 days') > CAST($1 AS TIMESTAMPTZ)) AS within_grace
         FROM membership_subscription m
         WHERE m.status IN ('active', 'grace_period')
           AND m.expires_at < CAST($1 AS TIMESTAMPTZ)
@@ -6644,6 +6767,46 @@ async fn expire_due_memberships_in_tx(
         let subscription_id = string_cell(row, "id");
         let from_status = string_cell(row, "status");
         if !matches!(from_status.as_str(), "active" | "grace_period") {
+            continue;
+        }
+        // Seven-day grace: an active subscription enters `grace_period`
+        // at expiry (seats stay licensed, renewal stays possible) and only
+        // expires once the grace deadline passes.
+        let grace_until = string_cell(row, "grace_until");
+        let within_grace = row.try_get::<bool, _>("within_grace").unwrap_or(false);
+        if from_status == "active" && within_grace {
+            let updated = sqlx::query(
+                r#"
+                UPDATE membership_subscription
+                SET status = 'grace_period', grace_until = CAST($4 AS TIMESTAMPTZ),
+                    version = version + 1, updated_at = CAST($1 AS TIMESTAMPTZ)
+                WHERE id = $2 AND status = $3
+                "#,
+            )
+            .bind(&now)
+            .bind(&subscription_id)
+            .bind(&from_status)
+            .bind(&grace_until)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| store_error("failed to move membership subscription to grace period", error))?
+            .rows_affected();
+            if updated == 0 {
+                continue;
+            }
+            insert_membership_change_log(
+                &mut tx,
+                &now,
+                row,
+                "grace",
+                Some(&from_status),
+                "grace_period",
+                "subscription_grace_started",
+            )
+            .await?;
+            continue;
+        }
+        if from_status == "grace_period" && within_grace {
             continue;
         }
         let updated = sqlx::query(
@@ -6854,6 +7017,8 @@ WHERE ms.tenant_id = CAST($1 AS TEXT)
   AND ms.subject_id = CAST($2 AS TEXT)
   AND ms.organization_binding_status = 'bound'
   AND ms.status IN ('pending_activation', 'active', 'grace_period')
+  AND (ms.expires_at IS NULL OR ms.expires_at > NOW()
+       OR (ms.grace_until IS NOT NULL AND ms.grace_until > NOW()))
 ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
 LIMIT 1
 "#;
@@ -6889,7 +7054,9 @@ WHERE ms.tenant_id = CAST($1 AS TEXT)
   AND ms.subject_type = 'organization'
   AND ms.organization_binding_status = 'unbound'
   AND ms.status IN ('pending_activation', 'active', 'grace_period')
-ORDER BY ms.created_at DESC, ms.id DESC
+-- Same current-subscription resolution as the bound readers: latest
+-- expiry wins, then latest creation.
+ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
 LIMIT 1
 "#;
 
@@ -7153,6 +7320,18 @@ async fn bind_team_subscription(
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to lock team organization bind", error))?;
+    // Organization-keyed lock: two different buyers binding unbound
+    // subscriptions to the same organization must also serialize, or both
+    // can pass the already-subscribed check and create parallel bound pools.
+    let organization_lock_key = stable_membership_i64_id(&format!(
+        "membership-team-organization-bind-org:{}:{}",
+        scope.tenant_id, organization_id
+    ));
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(organization_lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to lock team organization bind target", error))?;
 
     if let Some(bound) =
         load_team_subscription_row(&mut *tx, &scope.tenant_id, &organization_id).await?
@@ -7182,7 +7361,7 @@ async fn bind_team_subscription(
               AND ms.subject_type = 'organization'
               AND ms.organization_binding_status = 'bound'
               AND (ms.subject_id = CAST($2 AS TEXT) OR ms.organization_id = CAST($2 AS TEXT))
-              AND ms.status IN ('active', 'grace_period')
+              AND ms.status IN ('pending_activation', 'active', 'grace_period')
         )
         "#,
     )
@@ -7277,6 +7456,22 @@ async fn bind_team_subscription(
     tx.commit().await.map_err(|error| {
         store_error("failed to commit team organization bind transaction", error)
     })?;
+    // The stored auto-assign flag must do something: a bound subscription
+    // with auto-assign enabled fills its free seats from the roster (owner
+    // first) right after binding. Best-effort here — the bind itself has
+    // already committed, and a later manual allocate converges the same way.
+    if unbound.auto_assign_seat {
+        let _ = allocate_seats_for_scope(
+            pool,
+            organization_directory,
+            scope.clone(),
+            &command.requested_at,
+        )
+        .await;
+        let bound =
+            load_team_subscription_row(pool, &scope.tenant_id, &organization_id).await?;
+        return compose_team_subscription_overview(&organization_id, bound.as_ref()).await;
+    }
     compose_team_subscription_overview(&organization_id, bound.as_ref()).await
 }
 
@@ -8006,12 +8201,13 @@ async fn allocate_seats_for_scope(
     .into_iter()
     .collect();
 
-    let mut remaining = free_seats;
+    // Collect candidates first so the subscription owner can be seated
+    // before the roster order spends the free pool (the directory returns
+    // members alphabetically, which would otherwise starve the buyer).
+    let mut candidates: Vec<(String, Option<String>)> = Vec::new();
     let mut offset: i64 = 0;
     const PAGE_LIMIT: i64 = 200;
-    let mut granted = Vec::new();
-
-    'pages: loop {
+    loop {
         let members = organization_directory
             .list_active_members(
                 &scope.tenant_id,
@@ -8030,29 +8226,57 @@ async fn allocate_seats_for_scope(
         }
         let page_len = members.len();
         for member in members {
-            if remaining == 0 {
-                break 'pages;
+            if !assigned_user_ids.contains(&member.user_id) {
+                candidates.push((member.user_id, member.display_name));
             }
-            if assigned_user_ids.contains(&member.user_id) {
-                continue;
-            }
-            let assigned = assign_team_seat(
-                pool,
-                organization_directory,
-                AssignTeamSeatCommand {
-                    scope: scope.clone(),
-                    target_user_id: member.user_id.clone(),
-                    requested_at: requested_at.to_owned(),
-                },
-            )
-            .await?;
-            remaining -= 1;
-            granted.push((assigned, member.display_name));
         }
         if page_len < PAGE_LIMIT as usize {
             break;
         }
         offset += PAGE_LIMIT;
+    }
+    let owner_user_id = subscription.owner_user_id.clone();
+    candidates.sort_by(|a, b| {
+        let a_owner = a.0 == owner_user_id;
+        let b_owner = b.0 == owner_user_id;
+        b_owner.cmp(&a_owner)
+    });
+
+    let mut remaining = free_seats;
+    let mut granted = Vec::new();
+    for (user_id, display_name) in candidates {
+        if remaining == 0 {
+            break;
+        }
+        // One member departing between the roster read and the assignment
+        // must not abort the whole allocation: skip per-member conflicts
+        // and validation refusals, propagate infrastructure failures.
+        match assign_team_seat(
+            pool,
+            organization_directory,
+            AssignTeamSeatCommand {
+                scope: scope.clone(),
+                target_user_id: user_id,
+                requested_at: requested_at.to_owned(),
+            },
+        )
+        .await
+        {
+            Ok(assigned) => {
+                remaining -= 1;
+                granted.push((assigned, display_name));
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    sdkwork_contract_service::CommerceServiceErrorKind::Conflict
+                        | sdkwork_contract_service::CommerceServiceErrorKind::Validation
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
     }
 
     Ok(granted)
@@ -8199,6 +8423,19 @@ async fn update_team_seat_policy(
     tx.commit()
         .await
         .map_err(|error| store_error("failed to commit team seat policy", error))?;
+
+    // Enabling auto-assign takes effect immediately: fill free seats from
+    // the roster (owner first) instead of leaving the flag stored-only.
+    // Best-effort after commit — a manual allocate converges the same way.
+    if command.auto_assign_seat {
+        let _ = allocate_seats_for_scope(
+            pool,
+            organization_directory,
+            scope.clone(),
+            &command.requested_at,
+        )
+        .await;
+    }
 
     load_team_subscription(
         pool,
@@ -8391,7 +8628,7 @@ async fn reconcile_team_seats(
         .iter()
         .map(|(assignment_id, _)| assignment_id.clone())
         .collect();
-    sqlx::query(
+    let revoked_update = sqlx::query(
         r#"
         UPDATE membership_seat_assignment
         SET state = 'revoked',
@@ -8414,6 +8651,7 @@ async fn reconcile_team_seats(
     .execute(&mut *tx)
     .await
     .map_err(|error| store_error("failed to revoke departed member seat assignments", error))?;
+    let revoked_count = revoked_update.rows_affected() as i64;
 
     // One audit row per revoked assignment, each carrying the removed user id.
     for (_, user_id) in &stale {
@@ -8432,29 +8670,31 @@ async fn reconcile_team_seats(
         .await?;
     }
 
-    let revoked_count = stale.len() as i64;
-    // `seats_used` is INT4; bind the decrement in its own width instead of
-    // relying on an implicit narrowing cast.
-    let seat_decrement = i32::try_from(stale.len()).unwrap_or(i32::MAX);
+    // Recount from the ledger instead of decrementing by the planned stale
+    // count: concurrent revocations (e.g. refund compensation under its own
+    // lock) must not drift the counter away from the active assignments.
     let counters = sqlx::query(
         r#"
         UPDATE membership_subscription
-        SET seats_used = GREATEST(seats_used - $1, 0),
+        SET seats_used = (
+                SELECT COUNT(*) FROM membership_seat_assignment a
+                 WHERE a.tenant_id = CAST($3 AS TEXT) AND a.subscription_id = $2
+                   AND a.state = 'active'
+            ),
             version = version + 1,
-            updated_at = CAST($2 AS TIMESTAMPTZ)
-        WHERE id = $3
-          AND tenant_id = CAST($4 AS TEXT)
+            updated_at = CAST($1 AS TIMESTAMPTZ)
+        WHERE id = $2
+          AND tenant_id = CAST($3 AS TEXT)
         RETURNING CAST(seats_used AS INTEGER) AS seats_used,
                   CAST(COALESCE(seats_purchased, 1) AS INTEGER) AS seats_purchased
         "#,
     )
-    .bind(seat_decrement)
     .bind(&command.requested_at)
     .bind(&subscription_id)
     .bind(&scope.tenant_id)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|error| store_error("failed to decrement team seats used", error))?;
+    .map_err(|error| store_error("failed to recount team seats used", error))?;
     let seats_used = integer_cell(&counters, "seats_used").max(0);
     let seats_purchased = integer_cell(&counters, "seats_purchased").max(1);
 
@@ -8611,7 +8851,7 @@ async fn recharge_subscription_quota(
 
     // 仅对当前有效订阅开放充值（status='active' 且未到期）
     let membership =
-        load_current_membership_for_validation(&mut *tx, command.subject, None).await?;
+        load_current_membership_for_validation(&mut *tx, command.subject, None, None).await?;
     let Some(membership) = membership else {
         return Err(CommerceServiceError::conflict(
             "membership quota recharge requires an active membership subscription",

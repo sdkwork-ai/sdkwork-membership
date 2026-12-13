@@ -168,12 +168,32 @@ export function resolveTeamOrganizationId(
   return organizationId && organizationId.length > 0 ? organizationId : sessionOrganizationId;
 }
 
-/** Caller's role in the resolved organization, read from its own membership. */
+const TEAM_VIEWER_ROLE_RANK: Record<SdkworkTeamMembershipKind, number> = {
+  owner: 3,
+  admin: 2,
+  member: 1,
+};
+
+/** Caller's role in the resolved organization, read from its own membership.
+ *
+ * A person can hold several IAM rows in one organization; the effective
+ * role is the highest-ranked one (the same reduction the organization
+ * choices use), never the first row in list order.
+ */
 export function resolveTeamViewerRole(
   memberships: readonly SdkworkTeamOwnMembership[],
   organizationId: string,
 ): SdkworkTeamMembershipKind | undefined {
-  return memberships.find((membership) => membership.organizationId === organizationId)?.role;
+  let best: SdkworkTeamMembershipKind | undefined;
+  for (const membership of memberships) {
+    if (membership.organizationId !== organizationId || membership.role === undefined) {
+      continue;
+    }
+    if (best === undefined || TEAM_VIEWER_ROLE_RANK[membership.role] > TEAM_VIEWER_ROLE_RANK[best]) {
+      best = membership.role;
+    }
+  }
+  return best;
 }
 
 /**
@@ -184,8 +204,9 @@ export function resolveTeamViewerRole(
  * - `membersTotal` is the IAM roster total;
  * - `licensedMembers` counts seat assignments whose user is on the roster;
  * - `unlicensedMembers = max(0, membersTotal - licensedMembers)`;
- * - `overSeat = unlicensedMembers > 0`;
- * - `overSeatCount = max(0, seatsUsed - seatsPurchased)`.
+ * - `overSeatCount = max(0, seatsUsed - seatsPurchased)`;
+ * - `overSeat = overSeatCount > 0` (true over-capacity only — unlicensed
+ *   members are normal under strict capacity and must not read as a warning).
  *
  * @param input - membership-owned facts plus the derived IAM facts.
  * @returns the composition the summary and the seat directory render.
@@ -212,7 +233,7 @@ export function composeTeamSeatComposition(input: {
     membersTotal,
     organizationId: input.organizationId,
     ...(input.organizationName ? { organizationName: input.organizationName } : {}),
-    overSeat: unlicensedMembers > 0,
+    overSeat: overSeatCount > 0,
     overSeatCount,
     unlicensedMembers,
     ...(input.viewerRole ? { viewerRole: input.viewerRole } : {}),
@@ -233,7 +254,7 @@ export function applyOverviewToComposition(
   const overSeatCount = Math.max(0, overview.seatsUsed - overview.seatsPurchased);
   return {
     ...composition,
-    overSeat: composition.unlicensedMembers > 0,
+    overSeat: overSeatCount > 0,
     overSeatCount,
   };
 }

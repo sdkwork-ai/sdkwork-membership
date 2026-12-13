@@ -792,6 +792,9 @@ async fn restore_previous_subscription(
         SET plan_id = p.plan_id, plan_version_id = p.plan_version_id, package_id = p.package_id,
             current_period_id = p.current_period_id, source_order_id = p.source_order_id,
             starts_at = p.starts_at, expires_at = p.expires_at, category = p.category,
+            seats_purchased = p.seats_purchased, seats_used = p.seats_used,
+            seat_policy = p.seat_policy, auto_assign_seat = p.auto_assign_seat,
+            grace_until = p.grace_until,
             status = CASE WHEN p.expires_at <= CAST($2 AS TIMESTAMPTZ) THEN 'expired' ELSE p.status END,
             request_no = p.request_no, idempotency_key = p.idempotency_key,
             version = ms.version + 1, updated_at = CAST($2 AS TIMESTAMPTZ)

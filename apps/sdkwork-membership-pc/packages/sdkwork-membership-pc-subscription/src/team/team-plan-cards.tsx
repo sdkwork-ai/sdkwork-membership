@@ -59,6 +59,13 @@ export interface SdkworkTeamPlanCardsProps {
    * (`add_seats` with the ADDITIONAL seat count).
    */
   mode: "expand" | "subscribe";
+  /**
+   * In expand mode, only the current subscription's plan may be topped up:
+   * fulfillment rejects other plan families after payment, so cards for a
+   * different plan render disabled with an explanation instead of a buy
+   * button that would charge and then fail.
+   */
+  currentPlanId?: string;
   /** Starts the order-owned checkout; rejects with a normalized failure. */
   onBuy: (request: SdkworkTeamBuyRequest) => Promise<void>;
   /** Collapses the expand section without buying. */
@@ -133,6 +140,7 @@ const CYCLE_HINT_COPY: Partial<Record<SdkworkTeamBillingCycle, { fallback: strin
 export function SdkworkTeamPlanCards({
   initialSeats,
   mode,
+  currentPlanId,
   onBuy,
   onCancel,
   restorePackageId,
@@ -381,6 +389,8 @@ export function SdkworkTeamPlanCards({
               );
             const parsedSeats = parseTeamSeatInput(draft, bounds);
             const seats = clampTeamSeatCount(parsedSeats, bounds);
+            const planLocked = isExpanding && currentPlanId !== undefined && group.planId !== currentPlanId;
+            const draftOutOfBounds = !/^\d+$/.test(draft.trim()) || parsedSeats < bounds.min || parsedSeats > bounds.max;
             const total = computeTeamSeatTotal(activePackage.price, seats);
             const isPurchasing = purchasingPackageId === activePackage.id;
             const unitPrice = formatTeamCnyAmount(Number(activePackage.price));
@@ -459,7 +469,7 @@ export function SdkworkTeamPlanCards({
                     <button
                       aria-label={`${copy("token_plan.team.seat_label", "坐席数")} −`}
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
-                      disabled={seats <= bounds.min || isPurchasing}
+                      disabled={seats <= bounds.min || isPurchasing || planLocked}
                       onClick={() => { stepSeat(group.planId, seats - 1, bounds) }}
                       type="button"
                     >
@@ -469,6 +479,7 @@ export function SdkworkTeamPlanCards({
                       aria-describedby={`team-seat-hint-${group.planId}`}
                       className="h-9 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-center text-sm font-semibold tabular-nums text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-white/10 dark:bg-zinc-900 dark:text-white"
                       id={`team-seat-input-${group.planId}`}
+                      disabled={planLocked}
                       inputMode="numeric"
                       onBlur={() => { setSeatDraft(group.planId, String(seats)) }}
                       onChange={(event) => {
@@ -484,7 +495,7 @@ export function SdkworkTeamPlanCards({
                     <button
                       aria-label={`${copy("token_plan.team.seat_label", "坐席数")} +`}
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
-                      disabled={seats >= bounds.max || isPurchasing}
+                      disabled={seats >= bounds.max || isPurchasing || planLocked}
                       onClick={() => { stepSeat(group.planId, seats + 1, bounds) }}
                       type="button"
                     >
@@ -523,16 +534,21 @@ export function SdkworkTeamPlanCards({
 
                 {isExpanding ? (
                   <p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    {copy(
-                      "token_plan.team.add_seats_hint",
-                      "新增坐席立即生效，按当前订阅周期内的坐席单价计费；订阅周期保持不变。",
-                    )}
+                    {planLocked
+                      ? copy(
+                        "token_plan.team.expand_plan_locked",
+                        "扩容仅支持当前订阅套餐；其他套餐请先升级订阅。",
+                      )
+                      : copy(
+                        "token_plan.team.add_seats_hint",
+                        "新增坐席立即生效，按当前订阅周期内的坐席单价计费；订阅周期保持不变。",
+                      )}
                   </p>
                 ) : null}
 
                 <Button
                   className="mt-4 w-full disabled:cursor-not-allowed disabled:opacity-40"
-                  disabled={isPurchasing}
+                  disabled={isPurchasing || planLocked || draftOutOfBounds}
                   loading={isPurchasing}
                   onClick={() => {
                     handleBuy({

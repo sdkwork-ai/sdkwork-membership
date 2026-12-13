@@ -18,6 +18,8 @@ export interface AdminTeamSubscriptionItem {
   autoAssignSeat: boolean;
   /** IAM user id of the subscription owner. */
   ownerUserId: string;
+  /** `bound` licenses the named organization; `unbound` is paid but awaiting organization binding (organizationId is empty). */
+  organizationBindingStatus: 'bound' | 'unbound';
   createdAt: string;
   updatedAt: string;
 }

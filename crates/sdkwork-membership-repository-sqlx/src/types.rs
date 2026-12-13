@@ -786,6 +786,9 @@ pub struct AdminTeamSubscriptionItem {
     /// IAM user id of the subscription owner; IAM remains the owner of the
     /// user profile.
     pub owner_user_id: String,
+    /// `bound` to an organization, or `unbound` (paid, awaiting bind; the
+    /// organization_id is empty until binding).
+    pub organization_binding_status: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1428,6 +1431,31 @@ pub struct TeamSeatReconciliation {
     pub seats_used: i64,
     /// Licensed capacity of the current team subscription.
     pub seats_purchased: i64,
+}
+
+/// Backend-admin wire form of [`TeamSeatReconciliation`]: the backend
+/// contract declares these counters int64-strings, so the admin surface
+/// serializes them as decimal strings instead of reusing the app DTO
+/// (whose contract declares JSON numbers).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatReconciliation {
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub revoked_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_used: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_purchased: i64,
+}
+
+impl From<&TeamSeatReconciliation> for AdminTeamSeatReconciliation {
+    fn from(value: &TeamSeatReconciliation) -> Self {
+        Self {
+            revoked_count: value.revoked_count,
+            seats_used: value.seats_used,
+            seats_purchased: value.seats_purchased,
+        }
+    }
 }
 
 pub trait AppMembershipStore {
