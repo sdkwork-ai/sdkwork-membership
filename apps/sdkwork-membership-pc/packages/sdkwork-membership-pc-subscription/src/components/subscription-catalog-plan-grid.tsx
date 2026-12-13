@@ -11,16 +11,24 @@ export function SubscriptionCatalogPlanGrid({
   plans,
 }: SubscriptionCatalogPlanGridProps) {
   return (
-    <div className="w-full w-full mx-auto px-6">
+    <div className="mx-auto w-full px-6">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {plans.map((plan) => (
           <div
             className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 flex flex-col shadow-sm"
             key={plan.id}
           >
-            <h3 className="text-zinc-900 dark:text-white text-[20px] font-bold mb-4">{plan.name}</h3>
+            {/* One line per card heading: the four-column grid must keep every
+                card's title, price, and feature rows on one visual line, so a
+                long plan name ellipsizes instead of pushing the rows below it. */}
+            <h3
+              className="mb-4 min-w-0 truncate text-[20px] font-bold text-zinc-900 dark:text-white"
+              title={plan.name}
+            >
+              {plan.name}
+            </h3>
 
-            <div className="flex items-baseline mb-2">
+            <div className="mb-2 flex items-baseline whitespace-nowrap">
               <span className="text-zinc-900 dark:text-white text-[16px] font-medium mr-1">¥</span>
               <span className="text-zinc-900 dark:text-white text-[40px] font-black leading-none">{plan.priceLabel}</span>
               <span className="text-zinc-500 dark:text-zinc-400 text-[14px] ml-2 font-medium">
@@ -60,17 +68,27 @@ export function SubscriptionCatalogPlanGrid({
 
             <div className="space-y-4 flex-1">
               {plan.features.map((feature) => (
-                <div className="flex items-center justify-between" key={`${plan.id}-${feature.text}`}>
-                  <div className="flex items-center gap-3">
+                <div
+                  className="flex items-center justify-between gap-3"
+                  key={`${plan.id}-${feature.text}`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
                     {feature.emptyCheck ? (
-                      <Check className="text-transparent" size={14} />
+                      <Check className="shrink-0 text-transparent" size={14} />
                     ) : (
-                      <Check className="text-zinc-400 dark:text-zinc-500" size={14} />
+                      <Check className="shrink-0 text-zinc-400 dark:text-zinc-500" size={14} />
                     )}
-                    <span className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300">{feature.text}</span>
+                    {/* A feature row is one line: the label truncates and the tag
+                        keeps its own column, so every badge in a card lines up. */}
+                    <span
+                      className="min-w-0 truncate text-[13px] font-medium text-zinc-700 dark:text-zinc-300"
+                      title={feature.text}
+                    >
+                      {feature.text}
+                    </span>
                   </div>
                   {feature.tag ? (
-                    <span className="bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 text-[11px] font-bold px-2 py-0.5 rounded text-xs border border-zinc-200 dark:border-zinc-700">
+                    <span className="shrink-0 whitespace-nowrap rounded border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-bold text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
                       {feature.tag}
                     </span>
                   ) : null}
