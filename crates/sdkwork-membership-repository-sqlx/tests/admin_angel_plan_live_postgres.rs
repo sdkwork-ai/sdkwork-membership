@@ -298,6 +298,9 @@ async fn angel_purchase_grants_its_qualification_and_gift_quota() {
             action: "purchase".to_owned(),
             seats: 1,
             organization_subject_id: None,
+            duration_override: None,
+            grace_days_override: None,
+            seats_explicit: false,
         })
         .await
         .expect("submit angel purchase");

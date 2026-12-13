@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatItem, AdminTeamSeatPolicyCommand, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatItem, AdminTeamSeatPolicyCommand, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSubscriptionGrantRequest, AdminTeamSubscriptionItem, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, TeamSubscriptionStatus } from '../types';
 
 
 export class MembershipsProgramsApi {
@@ -121,6 +121,11 @@ export class MembershipsTeamSubscriptionsApi {
       { name: 'cursor', value: params?.cursor, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: AdminTeamSubscriptionItem[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/team_subscriptions`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
+  }
+
+/** Open or extend an organization (team) seat subscription. */
+  async grant(body: AdminTeamSubscriptionGrantRequest, requestOptions?: ApiRequestOptions): Promise<AdminTeamSubscriptionItem> {
+    return this.client.request<AdminTeamSubscriptionItem>(backendApiPath(`/memberships/team_subscriptions/grant`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
   }
 }
 

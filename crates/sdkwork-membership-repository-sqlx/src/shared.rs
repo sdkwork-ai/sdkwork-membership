@@ -528,6 +528,9 @@ pub(crate) fn paid_membership_purchase_submit_command(
         action,
         seats: command.seats,
         organization_subject_id,
+        duration_override: None,
+        grace_days_override: None,
+        seats_explicit: false,
     })
 }
 

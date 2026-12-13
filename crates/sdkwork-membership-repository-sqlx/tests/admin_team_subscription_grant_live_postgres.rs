@@ -1,0 +1,493 @@
+//! Live-PostgreSQL contract for the operator seat-subscription grant.
+//!
+//! Covers the commercial trial path end to end: the operator opens a team
+//! subscription without an order, the grant reuses the paid fulfillment
+//! pipeline, a repeated request id is idempotent, an extension continues the
+//! same subscription, and the lifecycle sweep expires it at the calendar end
+//! with no grace period.
+//!
+//! Run with:
+//!
+//! ```text
+//! SDKWORK_DATABASE_TEST_POSTGRES_URL=postgres://... \
+//!   cargo test -p sdkwork-membership-repository-sqlx \
+//!     --test admin_team_subscription_grant_live_postgres -- --ignored
+//! ```
+
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use sdkwork_iam_directory_repository_sqlx::{
+    IamDirectoryError, IamDirectoryFuture, IamOrganizationDirectory, IamOrganizationMemberQuery,
+    IamOrganizationMemberRecord, IamOrganizationRecord,
+};
+use sdkwork_membership_repository_sqlx::shared::current_timestamp_string;
+use sdkwork_membership_repository_sqlx::{
+    AdminGrantTeamSubscriptionCommand, AdminMembershipStore, AdminMembershipSubject,
+    AppMembershipStore, PostgresCommerceMembershipStore,
+};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{postgres::PgConnectOptions, PgPool};
+
+static SCHEMA_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+const TENANT: i64 = 9_300_001;
+const ORGANIZATION: &str = "930003";
+const OWNER_USER: i64 = 42;
+const OPERATOR_USER: i64 = 1;
+const PACKAGE_EXTERNAL_ID: i64 = 1001;
+
+fn database_url() -> String {
+    std::env::var("SDKWORK_DATABASE_TEST_POSTGRES_URL").unwrap_or_else(|_| {
+        "postgresql://sdkwork_ai_dev:sdkworkdev123@127.0.0.1:5432/sdkwork_ai_dev".to_owned()
+    })
+}
+
+/// IAM directory double: the organization and its owner belong to IAM, so the
+/// grant reads them through the published port instead of IAM tables.
+#[derive(Debug)]
+struct FakeDirectory;
+
+fn not_supported<T: 'static + Send>() -> IamDirectoryFuture<'static, T> {
+    Box::pin(async move {
+        Err(IamDirectoryError::new(
+            "not supported by the test directory",
+        ))
+    })
+}
+
+impl IamOrganizationDirectory for FakeDirectory {
+    fn load_organization<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        organization_id: &'a str,
+    ) -> IamDirectoryFuture<'a, Option<IamOrganizationRecord>> {
+        let organization_id = organization_id.to_owned();
+        Box::pin(async move {
+            Ok(
+                (organization_id == ORGANIZATION).then(|| IamOrganizationRecord {
+                    organization_id,
+                    name: "Acme Trials".to_owned(),
+                    code: "acme-trials".to_owned(),
+                    organization_kind: "enterprise".to_owned(),
+                    status: "active".to_owned(),
+                }),
+            )
+        })
+    }
+
+    fn load_organization_owner_user_id<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        organization_id: &'a str,
+    ) -> IamDirectoryFuture<'a, Option<String>> {
+        let owner = (organization_id == ORGANIZATION).then(|| OWNER_USER.to_string());
+        Box::pin(async move { Ok(owner) })
+    }
+
+    fn count_active_members<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+    ) -> IamDirectoryFuture<'a, i64> {
+        Box::pin(async move { Ok(1) })
+    }
+
+    fn count_active_members_matching<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        _q: Option<String>,
+    ) -> IamDirectoryFuture<'a, i64> {
+        Box::pin(async move { Ok(1) })
+    }
+
+    fn list_active_members<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        query: IamOrganizationMemberQuery,
+    ) -> IamDirectoryFuture<'a, Vec<IamOrganizationMemberRecord>> {
+        let include = query.offset == 0 && query.limit > 0;
+        Box::pin(async move {
+            Ok(if include {
+                vec![IamOrganizationMemberRecord {
+                    membership_id: "membership-owner".to_owned(),
+                    user_id: OWNER_USER.to_string(),
+                    membership_kind: "owner".to_owned(),
+                    display_name: Some("Acme Owner".to_owned()),
+                    username: Some("acme-owner".to_owned()),
+                    email: None,
+                    status: "active".to_owned(),
+                    is_primary: true,
+                }]
+            } else {
+                Vec::new()
+            })
+        })
+    }
+
+    fn load_active_member<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        _user_id: &'a str,
+    ) -> IamDirectoryFuture<'a, Option<IamOrganizationMemberRecord>> {
+        not_supported()
+    }
+
+    fn filter_active_member_ids<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        user_ids: &'a [String],
+    ) -> IamDirectoryFuture<'a, Vec<String>> {
+        let active = user_ids
+            .iter()
+            .filter(|user_id| user_id.parse::<i64>() == Ok(OWNER_USER))
+            .cloned()
+            .collect();
+        Box::pin(async move { Ok(active) })
+    }
+
+    fn authorize_organization_action<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        user_id: &'a str,
+        _capability: &'a str,
+    ) -> IamDirectoryFuture<'a, bool> {
+        let allowed = matches!(user_id.parse::<i64>(), Ok(OPERATOR_USER) | Ok(OWNER_USER));
+        Box::pin(async move { Ok(allowed) })
+    }
+}
+
+async fn isolated_store() -> (PgPool, PostgresCommerceMembershipStore) {
+    let url = database_url();
+    let sequence = SCHEMA_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let schema = format!("membership_admin_grant_{}_{}", std::process::id(), sequence);
+    let admin = PgPool::connect(url.trim())
+        .await
+        .expect("connect test database");
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .expect("create isolated schema");
+    let options = PgConnectOptions::from_str(url.trim())
+        .expect("parse database URL")
+        .options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with(options)
+        .await
+        .expect("connect isolated schema");
+    sqlx::raw_sql(include_str!(
+        "../../../database/ddl/baseline/postgres/0001_membership_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply membership baseline");
+    admin.close().await;
+
+    let store = PostgresCommerceMembershipStore::with_organization_directory(
+        pool.clone(),
+        Arc::new(FakeDirectory),
+    );
+    (pool, store)
+}
+
+fn operator() -> AdminMembershipSubject {
+    AdminMembershipSubject {
+        tenant_id: TENANT,
+        organization_id: 0,
+        operator_id: OPERATOR_USER,
+        operator_type: 1,
+    }
+}
+
+async fn seed_team_catalog(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO membership_package_group
+            (id, tenant_id, organization_id, category, audience, external_id, group_no, name,
+             billing_cycle, duration_days, sort_weight, status, created_at, updated_at)
+         VALUES ('group-team-month', $1, '0', 'token', 'team', 1, 'group-team-month',
+                 'Team Monthly', 'month', 30, 0, 'active', NOW(), NOW())",
+    )
+    .bind(TENANT.to_string())
+    .execute(pool)
+    .await
+    .expect("insert package group");
+
+    sqlx::query(
+        "INSERT INTO membership_plan
+            (id, tenant_id, organization_id, category, audience, plan_no, name, rank, status,
+             created_at, updated_at)
+         VALUES ('plan-team', $1, '0', 'token', 'team', 'team-plan', 'Team Plan', 1, 'active',
+                 NOW(), NOW())",
+    )
+    .bind(TENANT.to_string())
+    .execute(pool)
+    .await
+    .expect("insert team plan");
+
+    sqlx::query(
+        "INSERT INTO membership_package
+            (id, tenant_id, organization_id, category, audience, external_id, package_no,
+             package_group_id, plan_id, name, price_amount, currency_code, price_unit,
+             seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
+             recurrence_cycle, sort_weight, status, created_at, updated_at)
+         VALUES ('pkg-team-month', $1, '0', 'token', 'team', $2, 'team-month',
+                 'group-team-month', 'plan-team', 'Team Monthly', '99.00', 'CNY', 'seat',
+                 5, 20, 1000, 0, 100, 30, 'month', 0, 'active', NOW(), NOW())",
+    )
+    .bind(TENANT.to_string())
+    .bind(PACKAGE_EXTERNAL_ID)
+    .execute(pool)
+    .await
+    .expect("insert team package");
+}
+
+fn grant_command(
+    request_id: &str,
+    seats: i64,
+    unit: &str,
+    value: i64,
+    extend: bool,
+) -> AdminGrantTeamSubscriptionCommand {
+    AdminGrantTeamSubscriptionCommand {
+        subject: operator(),
+        organization_id: ORGANIZATION.to_owned(),
+        package_id: PACKAGE_EXTERNAL_ID,
+        seats,
+        duration_unit: unit.to_owned(),
+        duration_value: value,
+        extend_existing: extend,
+        reason: Some("marketing trial".to_owned()),
+        request_id: request_id.to_owned(),
+        requested_at: current_timestamp_string(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
+    let (pool, store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+
+    // 1. Open a one-month trial with 8 seats. The owner must be the customer's
+    //    organization owner, not the platform operator.
+    let opened = store
+        .grant_admin_team_subscription(grant_command("grant-1", 8, "month", 1, false))
+        .await
+        .expect("grant team subscription");
+    assert_eq!(opened.status, "active");
+    assert_eq!(opened.seats_purchased, 8);
+    assert_eq!(opened.organization_id, ORGANIZATION);
+    assert_eq!(opened.plan_name.as_deref(), Some("Team Plan"));
+
+    let row: (String, String, i32, bool) = sqlx::query_as(
+        "SELECT status, owner_user_id, seats_purchased, grace_until <= expires_at
+         FROM membership_subscription
+         WHERE id = $1",
+    )
+    .bind(&opened.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load granted subscription");
+    assert_eq!(row.0, "active");
+    assert_eq!(row.1, OWNER_USER.to_string());
+    assert_eq!(row.2, 8);
+    assert!(row.3, "a trial has no post-expiry grace window");
+
+    let audit: (String, String, String) = sqlx::query_as(
+        "SELECT action, reason, COALESCE(metadata ->> 'mode', '')
+         FROM membership_change_log
+         WHERE subscription_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(&opened.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load grant audit");
+    assert_eq!(audit.0, "activate");
+    assert_eq!(audit.1, "admin_team_subscription_grant");
+    assert_eq!(audit.2, "admin_team_grant");
+
+    // 2. The same request id is a replay, not a second subscription.
+    let replayed = store
+        .grant_admin_team_subscription(grant_command("grant-1", 8, "month", 1, false))
+        .await
+        .expect("replay grant");
+    assert_eq!(replayed.subscription_id, opened.subscription_id);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM membership_subscription")
+        .fetch_one(&pool)
+        .await
+        .expect("count subscriptions");
+    assert_eq!(rows, 1, "a replayed request must not open a second term");
+
+    // 3. Extending continues the same subscription, keeps the owner, and moves
+    //    the expiry forward by the requested calendar year.
+    let extended = store
+        .grant_admin_team_subscription(grant_command("grant-2", 10, "year", 1, true))
+        .await
+        .expect("extend team subscription");
+    assert_eq!(extended.subscription_id, opened.subscription_id);
+    assert_eq!(extended.seats_purchased, 10);
+    assert!(extended.expires_at > opened.expires_at);
+    let extend_audit: (String, String) = sqlx::query_as(
+        "SELECT action, reason FROM membership_change_log
+         WHERE subscription_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(&extended.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load extend audit");
+    assert_eq!(extend_audit.0, "renew");
+    assert_eq!(extend_audit.1, "admin_team_subscription_grant");
+
+    // 4. Past its expiry the lifecycle sweep expires the trial automatically.
+    sqlx::query(
+        "UPDATE membership_subscription
+         SET expires_at = NOW() - INTERVAL '1 day',
+             grace_until = NOW() - INTERVAL '1 day'
+         WHERE id = $1",
+    )
+    .bind(&opened.subscription_id)
+    .execute(&pool)
+    .await
+    .expect("move grant into the past");
+    let sweep = store
+        .expire_due_memberships()
+        .await
+        .expect("run lifecycle sweep");
+    assert!(!sweep.skipped, "the sweep must run in this process");
+    let expired_status: String =
+        sqlx::query_scalar("SELECT status FROM membership_subscription WHERE id = $1")
+            .bind(&opened.subscription_id)
+            .fetch_one(&pool)
+            .await
+            .expect("load expired status");
+    assert_eq!(expired_status, "expired");
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
+    let (pool, store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+
+    // Unknown organizations fail closed through the IAM directory port.
+    let mut unknown = grant_command("grant-unknown", 5, "day", 7, false);
+    unknown.organization_id = "999999".to_owned();
+    let error = store
+        .grant_admin_team_subscription(unknown)
+        .await
+        .expect_err("an unknown organization cannot be licensed");
+    assert!(
+        error.message().starts_with("organization_not_found"),
+        "{}",
+        error.message(),
+    );
+
+    // The package's seat range is authoritative.
+    let error = store
+        .grant_admin_team_subscription(grant_command("grant-range", 4, "day", 7, false))
+        .await
+        .expect_err("a seat count below the package minimum is refused");
+    assert!(
+        error.message().starts_with("team_subscription_seat_range"),
+        "{}",
+        error.message(),
+    );
+
+    let opened = store
+        .grant_admin_team_subscription(grant_command("grant-a", 5, "day", 7, false))
+        .await
+        .expect("grant team subscription");
+    let error = store
+        .grant_admin_team_subscription(grant_command("grant-b", 5, "day", 7, false))
+        .await
+        .expect_err("a running subscription cannot be overwritten");
+    assert!(
+        error
+            .message()
+            .starts_with("team_subscription_already_exists"),
+        "{}",
+        error.message(),
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM membership_subscription WHERE status = 'active'")
+            .fetch_one(&pool)
+            .await
+            .expect("count active subscriptions");
+    assert_eq!(rows, 1);
+    assert_eq!(opened.seats_purchased, 5);
+
+    // Extending keeps the running plan; a different plan is a conflict, not a
+    // silent plan swap under the customer's existing seats.
+    sqlx::query(
+        "INSERT INTO membership_plan
+            (id, tenant_id, organization_id, category, audience, plan_no, name, rank, status,
+             created_at, updated_at)
+         VALUES ('plan-team-pro', $1, '0', 'token', 'team', 'team-pro-plan', 'Team Pro', 2,
+                 'active', NOW(), NOW())",
+    )
+    .bind(TENANT.to_string())
+    .execute(&pool)
+    .await
+    .expect("insert second plan");
+    sqlx::query(
+        "INSERT INTO membership_package
+            (id, tenant_id, organization_id, category, audience, external_id, package_no,
+             package_group_id, plan_id, name, price_amount, currency_code, price_unit,
+             seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
+             recurrence_cycle, sort_weight, status, created_at, updated_at)
+         VALUES ('pkg-team-pro', $1, '0', 'token', 'team', 1002, 'team-pro',
+                 'group-team-month', 'plan-team-pro', 'Team Pro', '199.00', 'CNY', 'seat',
+                 5, 20, 2000, 0, 100, 30, 'month', 1, 'active', NOW(), NOW())",
+    )
+    .bind(TENANT.to_string())
+    .execute(&pool)
+    .await
+    .expect("insert second package");
+    let mut different_plan = grant_command("grant-c", 5, "day", 7, true);
+    different_plan.package_id = 1002;
+    let error = store
+        .grant_admin_team_subscription(different_plan)
+        .await
+        .expect_err("extending keeps the current plan");
+    assert!(
+        error
+            .message()
+            .starts_with("team_subscription_plan_mismatch"),
+        "{}",
+        error.message(),
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn concurrent_identical_grants_open_exactly_one_subscription() {
+    let (pool, store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+
+    let command = grant_command("grant-concurrent", 5, "month", 1, false);
+    let first = store.clone();
+    let second = store.clone();
+    let (left, right) = tokio::join!(
+        first.grant_admin_team_subscription(command.clone()),
+        second.grant_admin_team_subscription(command),
+    );
+    let left = left.expect("first concurrent grant");
+    let right = right.expect("second concurrent grant");
+    assert_eq!(left.subscription_id, right.subscription_id);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM membership_subscription")
+        .fetch_one(&pool)
+        .await
+        .expect("count subscriptions");
+    assert_eq!(rows, 1, "one operator action must open one subscription");
+}

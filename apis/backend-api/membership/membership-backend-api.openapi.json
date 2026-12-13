@@ -2165,6 +2165,113 @@
         "x-sdkwork-server-request-id": true
       }
     },
+    "/backend/v3/api/memberships/team_subscriptions/grant": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Open or extend an organization (team) seat subscription.",
+        "description": "Operator provisioning path used for customer trials: grants a sellable team token plan to an organization with an operator-chosen calendar term, without an order or payment. The term expires at the requested calendar end with no post-expiry grace, and idempotencyKey makes the command idempotent.",
+        "operationId": "teamSubscriptions.grant",
+        "x-sdkwork-permission": "commerce.memberships.manage",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminTeamSubscriptionGrantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamSubscriptionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-backend-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.teamSubscriptions",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "backend-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
     "/backend/v3/api/memberships/team_seats": {
       "get": {
         "tags": [
@@ -3489,6 +3596,10 @@
           "priceAmount",
           "currencyCode",
           "durationDays",
+          "externalId",
+          "seatMin",
+          "seatMax",
+          "seatPointsAmount",
           "discount",
           "status",
           "audience",
@@ -3521,6 +3632,34 @@
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
+          },
+          "externalId": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Backend-assigned package external id; the value order creation and the operator grant resolve by."
+          },
+          "seatMin": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Minimum purchasable seat quantity for per-seat team packages."
+          },
+          "seatMax": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Maximum purchasable seat quantity for per-seat team packages."
+          },
+          "seatPointsAmount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Membership points every assigned seat receives per billing period."
           },
           "discount": {
             "type": "integer",
@@ -4426,6 +4565,102 @@
                   },
                   "pageInfo": {
                     "$ref": "#/components/schemas/PageInfo"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AdminTeamSubscriptionGrantRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organizationId",
+          "packageId",
+          "seats",
+          "durationUnit",
+          "durationValue",
+          "idempotencyKey"
+        ],
+        "description": "Operator provisioning input for opening or extending an organization seat subscription. Reuses the sellable team token catalog; `idempotencyKey` makes a retry return the subscription already granted.",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "IAM organization id being licensed. The backend verifies it belongs to the caller tenant through the IAM directory port."
+          },
+          "packageId": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Catalog package external id of a sellable team token package."
+          },
+          "seats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Licensed seat quantity. On an extension this is the new total and must not drop below the currently assigned seats under the strict policy."
+          },
+          "durationUnit": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "description": "Calendar term unit."
+          },
+          "durationValue": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Positive term length in `durationUnit` steps. Month/year terms end on the same calendar day after the requested number of months, never by a fixed 30/365-day approximation."
+          },
+          "extendExisting": {
+            "type": "boolean",
+            "default": true,
+            "description": "Extend the organization's running term from its current expiry. When false, an already licensed organization is rejected with `team_subscription_already_exists`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "Operator note stored in the subscription change log."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Client-generated idempotency key. A replay returns the subscription already granted instead of opening a second term."
+          }
+        }
+      },
+      "AdminTeamSubscriptionResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "item"
+                ],
+                "properties": {
+                  "item": {
+                    "$ref": "#/components/schemas/AdminTeamSubscriptionItem"
                   }
                 }
               }

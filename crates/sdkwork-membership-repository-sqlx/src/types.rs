@@ -527,6 +527,54 @@ pub struct AppMembershipPrivilegeUsageResponse {
     pub exclusive_model_limit: i64,
 }
 
+/// Calendar length of an operator-issued subscription term.
+///
+/// The paid purchase path derives its term from the package's
+/// `duration_days`; an operator grant may instead name a calendar duration so
+/// a one-year trial ends on the same calendar day next year rather than 365
+/// fixed days later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MembershipTermDuration {
+    /// `day` | `month` | `year`.
+    pub unit: String,
+    /// Positive term length in `unit` steps.
+    pub value: i64,
+}
+
+impl MembershipTermDuration {
+    /// Upper bound accepted for a calendar term, in days.
+    ///
+    /// Ten years keeps a single grant inside a commercially sane window and
+    /// guarantees the expiry arithmetic cannot overflow.
+    pub const MAX_TERM_DAYS: i64 = 3_650;
+
+    /// Validates the unit vocabulary and the per-unit bounds.
+    pub fn validate(&self) -> Result<(), CommerceServiceError> {
+        let unit = self.unit.trim().to_ascii_lowercase();
+        let max_value = match unit.as_str() {
+            "day" => Self::MAX_TERM_DAYS,
+            "month" => 120,
+            "year" => 10,
+            _ => {
+                return Err(CommerceServiceError::validation(
+                    "membership term unit must be day, month, or year",
+                ))
+            }
+        };
+        if self.value < 1 || self.value > max_value {
+            return Err(CommerceServiceError::validation(
+                "membership term length is outside the accepted range",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Normalizes the unit to its storage vocabulary.
+    pub fn normalized_unit(&self) -> String {
+        self.unit.trim().to_ascii_lowercase()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitMembershipPurchaseCommand {
     pub subject: AppMembershipSubject,
@@ -545,6 +593,16 @@ pub struct SubmitMembershipPurchaseCommand {
     /// organization scope of `subject` is used as the subscription
     /// `subject_id`.
     pub organization_subject_id: Option<String>,
+    /// Operator-issued term length. `None` keeps the package duration; the
+    /// admin "open seat subscription" command sets a calendar duration.
+    pub duration_override: Option<MembershipTermDuration>,
+    /// Post-expiry grace in days. `None` keeps the standard seven-day grace;
+    /// an operator trial passes `Some(0)` so it stops exactly at `expires_at`.
+    pub grace_days_override: Option<i64>,
+    /// When true, `seats` is always the exact seat total, even when it is `1`.
+    /// The paid renewal path keeps it false so an omitted quantity preserves
+    /// the existing pool instead of silently shrinking it to one seat.
+    pub seats_explicit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -689,6 +747,15 @@ pub struct AdminMembershipPackageItem {
     pub currency_code: String,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub duration_days: i64,
+    /// Minimum purchasable seat quantity for per-seat team packages.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seat_min: i64,
+    /// Maximum purchasable seat quantity for per-seat team packages.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seat_max: i64,
+    /// Membership points every assigned seat receives per billing period.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seat_points_amount: i64,
     pub discount: i64,
     pub status: String,
     pub created_at: String,
@@ -1653,6 +1720,41 @@ pub trait AppMembershipStore {
     ) -> AppMembershipReadFuture<'a, TeamSubscriptionOverview>;
 }
 
+/// Operator command that opens or extends an organization (team) seat
+/// subscription without an order or payment.
+///
+/// This is the commercial "open a trial" path used during customer marketing:
+/// the operator names the organization being licensed, the sellable team
+/// package, the seat count, and a calendar term. Everything below the command
+/// reuses the paid team-subscription fulfillment, so benefits, seats, and the
+/// expiry sweep behave exactly like a purchase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminGrantTeamSubscriptionCommand {
+    /// Tenant/operator scope resolved from the backend principal.
+    pub subject: AdminMembershipSubject,
+    /// IAM organization id being licensed. The organization must belong to
+    /// `subject.tenant_id`; membership verifies it through the IAM directory
+    /// port instead of reading IAM tables.
+    pub organization_id: String,
+    /// Catalog package external id (`membership_package.external_id`).
+    pub package_id: i64,
+    /// Licensed seat quantity. On an extension this is the new total and must
+    /// not drop below the currently assigned seats under the strict policy.
+    pub seats: i64,
+    /// Term unit (`day` | `month` | `year`) and length.
+    pub duration_unit: String,
+    pub duration_value: i64,
+    /// Extend an existing active term from its current expiry. When false the
+    /// command refuses to overwrite an organization that is already licensed.
+    pub extend_existing: bool,
+    /// Operator note stored in the subscription change log.
+    pub reason: Option<String>,
+    /// Client-generated idempotency key. A replay with the same key returns
+    /// the already granted subscription instead of opening a second term.
+    pub request_id: String,
+    pub requested_at: String,
+}
+
 pub trait AdminMembershipStore {
     fn list_admin_membership_plans<'a>(
         &'a self,
@@ -1801,6 +1903,17 @@ pub trait AdminMembershipStore {
         &'a self,
         command: AdminAllocateTeamSeatsCommand,
     ) -> AdminMembershipFuture<'a, Vec<AdminTeamSeatItem>>;
+
+    /// Opens or extends an organization (team) seat subscription.
+    ///
+    /// Reuses the paid fulfillment path (plan/package resolution, seat pool,
+    /// entitlement grants, period rows) but skips the order and payment. The
+    /// term ends at the requested calendar duration with no post-expiry grace,
+    /// so the lifecycle sweep expires the trial at `expires_at`.
+    fn grant_admin_team_subscription<'a>(
+        &'a self,
+        command: AdminGrantTeamSubscriptionCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem>;
 }
 
 #[cfg(test)]

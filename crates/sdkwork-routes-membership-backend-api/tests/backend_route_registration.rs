@@ -334,3 +334,83 @@ fn angel_program_contract_keeps_int64_headcounts_as_strings() {
         );
     }
 }
+
+/// The operator "open a seat subscription" command must be mounted, contracted,
+/// and int64-safe: it is the trial provisioning path used by customer marketing.
+#[test]
+fn team_subscription_grant_is_registered_with_manage_permission() {
+    let manifest = backend_route_manifest();
+    let route = manifest
+        .match_route(
+            "POST",
+            "/backend/v3/api/memberships/team_subscriptions/grant",
+        )
+        .expect("POST team_subscriptions/grant must be registered");
+    assert_eq!("teamSubscriptions.grant", route.operation_id);
+    assert_eq!(
+        Some("commerce.memberships.manage"),
+        route.required_permission,
+        "opening a subscription is an operator management command",
+    );
+
+    assert!(
+        ADMIN_ROUTER_SOURCE.contains("/backend/v3/api/memberships/team_subscriptions/grant"),
+        "the admin router must mount the grant route",
+    );
+    assert!(ADMIN_ROUTER_SOURCE.contains("post(grant_team_subscription)"));
+
+    let contract: serde_json::Value =
+        serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
+    let operation =
+        &contract["paths"]["/backend/v3/api/memberships/team_subscriptions/grant"]["post"];
+    assert_eq!("teamSubscriptions.grant", operation["operationId"]);
+    assert_eq!(
+        "commerce.memberships.manage",
+        operation["x-sdkwork-permission"]
+    );
+    assert_eq!(
+        "#/components/schemas/AdminTeamSubscriptionGrantRequest",
+        operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+    );
+    assert_eq!(
+        "#/components/schemas/AdminTeamSubscriptionResponse",
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+    );
+
+    let request =
+        &contract["components"]["schemas"]["AdminTeamSubscriptionGrantRequest"]["properties"];
+    for field in ["packageId", "seats", "durationValue"] {
+        assert_eq!("string", request[field]["type"], "{field} must be a string");
+        assert_eq!("int64", request[field]["format"], "{field} must be int64");
+        assert_eq!(
+            true, request[field]["x-sdkwork-int64-string"],
+            "{field} must declare x-sdkwork-int64-string",
+        );
+    }
+    assert_eq!(
+        serde_json::json!(["day", "month", "year"]),
+        request["durationUnit"]["enum"],
+        "the operator term must accept calendar units only",
+    );
+    assert_eq!(true, request["extendExisting"]["default"]);
+}
+
+#[test]
+fn admin_package_read_model_exposes_the_team_seat_range() {
+    let contract: serde_json::Value =
+        serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
+    let item = &contract["components"]["schemas"]["AdminMembershipPackageItem"];
+    let required = item["required"].as_array().expect("required fields");
+    for field in ["seatMin", "seatMax", "seatPointsAmount"] {
+        assert!(
+            required.iter().any(|value| value == field),
+            "{field} must be required",
+        );
+        assert_eq!("string", item["properties"][field]["type"], "{field}");
+        assert_eq!("int64", item["properties"][field]["format"], "{field}");
+        assert_eq!(
+            true, item["properties"][field]["x-sdkwork-int64-string"],
+            "{field} must declare x-sdkwork-int64-string",
+        );
+    }
+}

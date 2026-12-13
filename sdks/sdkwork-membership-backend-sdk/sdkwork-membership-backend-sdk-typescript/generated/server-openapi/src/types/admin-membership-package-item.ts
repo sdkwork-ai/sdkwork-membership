@@ -10,6 +10,14 @@ export interface AdminMembershipPackageItem {
   priceAmount: string;
   currencyCode: string;
   durationDays: string;
+  /** Backend-assigned package external id; the value order creation and the operator grant resolve by. */
+  externalId: string;
+  /** Minimum purchasable seat quantity for per-seat team packages. */
+  seatMin: string;
+  /** Maximum purchasable seat quantity for per-seat team packages. */
+  seatMax: string;
+  /** Membership points every assigned seat receives per billing period. */
+  seatPointsAmount: string;
   /** Discount rate percentage: 100 means no discount, 90 means pay 90 percent of the price. */
   discount: number;
   status: 'active' | 'inactive' | 'disabled';

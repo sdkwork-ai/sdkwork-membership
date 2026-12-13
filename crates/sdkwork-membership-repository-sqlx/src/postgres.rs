@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use chrono::{Months, NaiveDateTime};
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_directory_repository_sqlx::{
     organization_capability, IamDirectoryError, IamOrganizationDirectory,
@@ -34,30 +35,31 @@ use crate::shared::{
 use crate::{
     default_billing_cycle_for_duration, is_valid_membership_billing_cycle,
     is_valid_membership_seat_policy, plan_audience_change_conflicts, AdminAllocateTeamSeatsCommand,
-    AdminAssignTeamSeatCommand, AdminMembershipEntitlementItem, AdminMembershipFuture,
-    AdminMembershipMemberItem, AdminMembershipPackageGroupItem, AdminMembershipPackageItem,
-    AdminMembershipPlanItem, AdminMembershipProgramItem, AdminMembershipProgramTier,
-    AdminMembershipQualificationItem, AdminMembershipStore, AdminMembershipSubject,
-    AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand, AdminTeamSeatItem,
-    AdminTeamSubscriptionItem, AdminUpdateTeamSeatPolicyCommand, AllocateTeamSeatsCommand,
-    AppMembershipBenefitItem, AppMembershipCommandFuture, AppMembershipDailyRewardResponse,
-    AppMembershipDailyRewardStatusResponse, AppMembershipInfoResponse, AppMembershipListQuery,
-    AppMembershipPackageGroupItem, AppMembershipPackageItem, AppMembershipPlanItem,
-    AppMembershipPointsBalanceResponse, AppMembershipPointsHistoryItem,
-    AppMembershipPointsHistoryQuery, AppMembershipPrivilegeUsageResponse, AppMembershipProgramItem,
-    AppMembershipProgramTier, AppMembershipPurchaseOutcome, AppMembershipReadFuture,
-    AppMembershipResult, AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject,
-    AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
-    ConsumeSubscriptionQuotaCommand, CouponSubscriptionFulfillmentOutcome,
-    CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
-    CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
-    DeleteAdminMembershipPackageGroupCommand, DeleteAdminMembershipPlanCommand,
-    FeatureAccessCheckOutcome, FeatureAccessCheckQuery, FulfillMembershipPurchaseCommand,
-    FulfillMembershipPurchaseOutcome, FulfillPaidMembershipPurchaseCommand,
-    GrantCouponSubscriptionCommand, ListAdminMembershipEntitlementsQuery,
-    ListAdminMembershipMembersQuery, ListAdminMembershipPackageGroupsQuery,
-    ListAdminMembershipPackagesQuery, ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery,
-    ListAdminTeamSubscriptionsQuery, MembershipLifecycleSweepOutcome, MembershipProgramContact,
+    AdminAssignTeamSeatCommand, AdminGrantTeamSubscriptionCommand, AdminMembershipEntitlementItem,
+    AdminMembershipFuture, AdminMembershipMemberItem, AdminMembershipPackageGroupItem,
+    AdminMembershipPackageItem, AdminMembershipPlanItem, AdminMembershipProgramItem,
+    AdminMembershipProgramTier, AdminMembershipQualificationItem, AdminMembershipStore,
+    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
+    AdminTeamSeatItem, AdminTeamSubscriptionItem, AdminUpdateTeamSeatPolicyCommand,
+    AllocateTeamSeatsCommand, AppMembershipBenefitItem, AppMembershipCommandFuture,
+    AppMembershipDailyRewardResponse, AppMembershipDailyRewardStatusResponse,
+    AppMembershipInfoResponse, AppMembershipListQuery, AppMembershipPackageGroupItem,
+    AppMembershipPackageItem, AppMembershipPlanItem, AppMembershipPointsBalanceResponse,
+    AppMembershipPointsHistoryItem, AppMembershipPointsHistoryQuery,
+    AppMembershipPrivilegeUsageResponse, AppMembershipProgramItem, AppMembershipProgramTier,
+    AppMembershipPurchaseOutcome, AppMembershipReadFuture, AppMembershipResult,
+    AppMembershipStatusResponse, AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope,
+    AssignTeamSeatCommand, BindTeamSubscriptionCommand, ConsumeSubscriptionQuotaCommand,
+    CouponSubscriptionFulfillmentOutcome, CreateAdminMembershipPackageCommand,
+    CreateAdminMembershipPackageGroupCommand, CreateAdminMembershipPlanCommand,
+    DeleteAdminMembershipPackageCommand, DeleteAdminMembershipPackageGroupCommand,
+    DeleteAdminMembershipPlanCommand, FeatureAccessCheckOutcome, FeatureAccessCheckQuery,
+    FulfillMembershipPurchaseCommand, FulfillMembershipPurchaseOutcome,
+    FulfillPaidMembershipPurchaseCommand, GrantCouponSubscriptionCommand,
+    ListAdminMembershipEntitlementsQuery, ListAdminMembershipMembersQuery,
+    ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
+    ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
+    MembershipLifecycleSweepOutcome, MembershipProgramContact, MembershipTermDuration,
     RechargeSubscriptionQuotaCommand, ReconcileTeamSeatsCommand,
     RetrieveAdminMembershipMemberQuery, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
     SubscriptionQuotaConsumptionOutcome, SubscriptionQuotaRechargeFuture,
@@ -1121,6 +1123,16 @@ impl AdminMembershipStore for PostgresCommerceMembershipStore {
                 .await
         })
     }
+
+    fn grant_admin_team_subscription<'a>(
+        &'a self,
+        command: AdminGrantTeamSubscriptionCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem> {
+        Box::pin(async move {
+            grant_admin_team_subscription(&self.pool, self.organization_directory.as_ref(), command)
+                .await
+        })
+    }
 }
 
 async fn list_admin_membership_plans(
@@ -1567,7 +1579,11 @@ async fn list_admin_membership_packages(
     let rows = sqlx::query(
         r#"
         SELECT id, category, audience, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
-               currency_code, duration_days AS duration_days, recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
+               currency_code, duration_days AS duration_days,
+               CAST(COALESCE(seat_min, 1) AS INTEGER) AS seat_min,
+               CAST(COALESCE(seat_max, 500) AS INTEGER) AS seat_max,
+               CAST(COALESCE(seat_points_amount, 0) AS INTEGER) AS seat_points_amount,
+               recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
                CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at
         FROM membership_package
         WHERE tenant_id = $1
@@ -2648,7 +2664,11 @@ async fn load_admin_membership_package(
     let row = sqlx::query(
         r#"
         SELECT id, category, audience, package_no, external_id AS external_id, package_group_id AS package_group_id, plan_id AS plan_id, name, CAST(price_amount AS TEXT) AS price_amount,
-               currency_code, duration_days AS duration_days, recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
+               currency_code, duration_days AS duration_days,
+               CAST(COALESCE(seat_min, 1) AS INTEGER) AS seat_min,
+               CAST(COALESCE(seat_max, 500) AS INTEGER) AS seat_max,
+               CAST(COALESCE(seat_points_amount, 0) AS INTEGER) AS seat_points_amount,
+               recurrence_cycle AS billing_cycle, COALESCE(discount, 100)::bigint AS discount, status,
                CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at
         FROM membership_package
         WHERE tenant_id = $1
@@ -3320,6 +3340,9 @@ fn map_admin_package(row: &sqlx::postgres::PgRow) -> AdminMembershipPackageItem 
         .unwrap_or_else(|_| string_cell(row, "price_amount")),
         currency_code: string_cell(row, "currency_code"),
         duration_days,
+        seat_min: integer_cell(row, "seat_min").max(1),
+        seat_max: integer_cell(row, "seat_max").max(integer_cell(row, "seat_min").max(1)),
+        seat_points_amount: integer_cell(row, "seat_points_amount").max(0),
         // Reads fall back to no discount (100) whenever the column is missing
         // or carries an out-of-range value; clamping to the range would
         // silently turn bad data into a 1% price.
@@ -4884,7 +4907,11 @@ async fn reserve_membership_purchase(
             || command.action.eq_ignore_ascii_case("upgrade"))
     {
         match current.as_ref() {
-            Some(item) if command.seats <= 1 && item.seats_purchased > 1 => item.seats_purchased,
+            Some(item)
+                if !command.seats_explicit && command.seats <= 1 && item.seats_purchased > 1 =>
+            {
+                item.seats_purchased
+            }
             _ => command.seats,
         }
     } else {
@@ -4935,8 +4962,24 @@ async fn reserve_membership_purchase(
         current.as_ref().map(|item| item.snapshot()),
         membership_active,
     );
-    let membership_expires_at =
-        add_days_to_timestamp(&binding.period_starts_at, package.item.duration_days);
+    // The paid path uses the package's fixed day count. An operator grant may
+    // name a calendar term, which is resolved here so every downstream row
+    // (subscription, period, entitlement grants) shares one expiry instant.
+    let membership_expires_at = resolve_membership_term_end(
+        &binding.period_starts_at,
+        package.item.duration_days,
+        command.duration_override.as_ref(),
+    )?;
+    // A trial has no post-expiry grace: once `expires_at` passes the lifecycle
+    // sweep expires it at the next tick. Paid terms keep the standard seven
+    // days of grace that renewal relies on.
+    let grace_days = command.grace_days_override.unwrap_or(7);
+    if !(0..=365).contains(&grace_days) {
+        return Err(CommerceServiceError::validation(
+            "membership term grace days are outside the accepted range",
+        ));
+    }
+    let grace_until = add_days_to_timestamp(&membership_expires_at, grace_days);
 
     persist_membership_subscription(
         tx,
@@ -4945,6 +4988,7 @@ async fn reserve_membership_purchase(
         &plan,
         &binding,
         &membership_expires_at,
+        &grace_until,
     )
     .await?;
     insert_entitlements(
@@ -5493,7 +5537,7 @@ async fn load_seat_expansion_subscription(
           AND (ms.plan_id = CAST($3 AS TEXT) OR ms.package_id = CAST($4 AS TEXT))
         ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
         LIMIT 1
-        FOR UPDATE
+        FOR UPDATE OF ms
         "#,
     )
     .bind(tenant_id)
@@ -5685,7 +5729,42 @@ async fn activate_membership_purchase(
             .map(|duration| duration.as_secs() as i64)
             .unwrap_or(0),
     );
+    activate_membership_subscription_records(
+        tx,
+        &subscription_id,
+        &command.order_id,
+        command.subject.tenant_id,
+        command.subject.user_id,
+        &command.request_no,
+        &command.idempotency_key,
+        &updated_at,
+    )
+    .await?;
 
+    Ok(FulfillMembershipPurchaseOutcome {
+        accepted: true,
+        replayed: false,
+        fulfillment_status: "active".to_owned(),
+    })
+}
+
+/// Applies the `pending_activation` -> `active` transition to one
+/// subscription and every row issued with it.
+///
+/// The paid flow resolves the subscription by order first; the operator grant
+/// already knows the subscription id, so both callers share this transition
+/// instead of duplicating five statements.
+#[allow(clippy::too_many_arguments)]
+async fn activate_membership_subscription_records(
+    tx: &mut Transaction<'_, Postgres>,
+    subscription_id: &str,
+    order_id: &str,
+    tenant_id: i64,
+    owner_user_id: i64,
+    request_no: &str,
+    idempotency_key: &str,
+    updated_at: &str,
+) -> AppMembershipResult<()> {
     sqlx::query(
         r#"
         UPDATE membership_subscription
@@ -5698,11 +5777,11 @@ async fn activate_membership_purchase(
           AND status = 'pending_activation'
         "#,
     )
-    .bind(&command.request_no)
-    .bind(&command.idempotency_key)
-    .bind(&updated_at)
-    .bind(&subscription_id)
-    .bind(command.subject.tenant_id)
+    .bind(request_no)
+    .bind(idempotency_key)
+    .bind(updated_at)
+    .bind(subscription_id)
+    .bind(tenant_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to activate membership subscription", error))?;
@@ -5718,10 +5797,10 @@ async fn activate_membership_purchase(
           AND status = 'pending_activation'
         "#,
     )
-    .bind(&updated_at)
-    .bind(&subscription_id)
-    .bind(command.subject.tenant_id)
-    .bind(&command.order_id)
+    .bind(updated_at)
+    .bind(subscription_id)
+    .bind(tenant_id)
+    .bind(order_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to activate membership period", error))?;
@@ -5737,9 +5816,9 @@ async fn activate_membership_purchase(
           AND status = 'pending'
         "#,
     )
-    .bind(&updated_at)
-    .bind(&subscription_id)
-    .bind(command.subject.tenant_id)
+    .bind(updated_at)
+    .bind(subscription_id)
+    .bind(tenant_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to activate entitlement grants", error))?;
@@ -5762,11 +5841,11 @@ async fn activate_membership_purchase(
           )
         "#,
     )
-    .bind(&updated_at)
-    .bind(command.subject.tenant_id)
-    .bind(command.subject.user_id)
-    .bind(&subscription_id)
-    .bind(command.subject.tenant_id)
+    .bind(updated_at)
+    .bind(tenant_id)
+    .bind(owner_user_id)
+    .bind(subscription_id)
+    .bind(tenant_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to activate entitlement accounts", error))?;
@@ -5784,18 +5863,13 @@ async fn activate_membership_purchase(
           AND status = 'pending'
         "#,
     )
-    .bind(&updated_at)
-    .bind(&subscription_id)
-    .bind(command.subject.tenant_id)
+    .bind(updated_at)
+    .bind(subscription_id)
+    .bind(tenant_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to activate membership qualification grants", error))?;
-
-    Ok(FulfillMembershipPurchaseOutcome {
-        accepted: true,
-        replayed: false,
-        fulfillment_status: "active".to_owned(),
-    })
+    Ok(())
 }
 
 async fn grant_coupon_subscription(
@@ -5818,6 +5892,9 @@ async fn grant_coupon_subscription(
         // bound only by paid organization orders.
         seats: 1,
         organization_subject_id: None,
+        duration_override: None,
+        grace_days_override: None,
+        seats_explicit: false,
     };
     submit_purchase(pool, purchase).await?;
     apply_coupon_subscription_quota_postgres(pool, &command).await?;
@@ -6085,6 +6162,7 @@ async fn persist_membership_subscription(
     plan: &StoredMembershipPlan,
     binding: &MembershipPurchaseBinding,
     expires_at: &str,
+    grace_until: &str,
 ) -> AppMembershipResult<()> {
     let period_id = membership_period_id(&binding.membership_uuid, &command.order_no);
     let package_id = package.storage_id.clone();
@@ -6174,7 +6252,7 @@ async fn persist_membership_subscription(
                 VALUES
                     ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), $18, $4, 'organization', CAST($5 AS TEXT),
                      CAST($6 AS TEXT), $7, $8, $9, $10, $11, 'pending_activation', $12::timestamptz, $13::timestamptz,
-                     $13::timestamptz + INTERVAL '7 days', 0, $19, 0, 'strict', 1, $20, $14, $15, $16::timestamptz, $17::timestamptz)
+                     $21::timestamptz, 0, $19, 0, 'strict', 1, $20, $14, $15, $16::timestamptz, $17::timestamptz)
                 "#,
             )
             .bind(&binding.membership_uuid)
@@ -6197,6 +6275,7 @@ async fn persist_membership_subscription(
             .bind(&plan.item.category)
             .bind(seats)
             .bind(if unbound { "unbound" } else { "bound" })
+            .bind(grace_until)
             .execute(&mut **tx)
             .await
             .map_err(|error| store_error("failed to insert membership subscription", error))?;
@@ -6248,7 +6327,7 @@ async fn persist_membership_subscription(
                 status = 'pending_activation',
                 starts_at = CASE WHEN $6 THEN starts_at ELSE $7::timestamptz END,
                 expires_at = $8::timestamptz,
-                grace_until = $8::timestamptz + INTERVAL '7 days',
+                grace_until = $20::timestamptz,
                 request_no = $9,
                 idempotency_key = $10,
                 category = $16,
@@ -6284,6 +6363,7 @@ async fn persist_membership_subscription(
         .bind(team)
         .bind(seats)
         .bind(subscription_subject_type)
+        .bind(grace_until)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to update membership subscription", error))?;
@@ -6789,7 +6869,12 @@ async fn expire_due_memberships_in_tx(
             .bind(&grace_until)
             .execute(&mut *tx)
             .await
-            .map_err(|error| store_error("failed to move membership subscription to grace period", error))?
+            .map_err(|error| {
+                store_error(
+                    "failed to move membership subscription to grace period",
+                    error,
+                )
+            })?
             .rows_affected();
             if updated == 0 {
                 continue;
@@ -7468,8 +7553,7 @@ async fn bind_team_subscription(
             &command.requested_at,
         )
         .await;
-        let bound =
-            load_team_subscription_row(pool, &scope.tenant_id, &organization_id).await?;
+        let bound = load_team_subscription_row(pool, &scope.tenant_id, &organization_id).await?;
         return compose_team_subscription_overview(&organization_id, bound.as_ref()).await;
     }
     compose_team_subscription_overview(&organization_id, bound.as_ref()).await
@@ -8124,6 +8208,431 @@ async fn allocate_admin_team_seats(
             assigned_by_user_id: None,
         })
         .collect())
+}
+
+/// Opens or extends one organization seat subscription from the admin console.
+///
+/// The commercial intent is a customer trial opened during marketing, so the
+/// command deliberately reuses the paid fulfillment pipeline:
+///
+/// - the package must be a sellable `team` + `token` package, resolved with the
+///   same catalog query the buyer path uses;
+/// - a new term is reserved exactly like a purchase (`pending_activation`,
+///   seat pool, period, entitlement grants) and then activated in the same
+///   transaction because there is no payment step to wait for;
+/// - an existing active term is extended from its current expiry, keeping the
+///   same owner so the seat pool and credit account stay coherent;
+/// - the term end is the operator's calendar duration with `grace_until =
+///   expires_at`, so the lifecycle sweep expires the trial at its expiry
+///   instead of granting the standard seven renewal grace days.
+///
+/// The `request_id` is the idempotency key: a retry after a timeout returns the
+/// already granted subscription instead of opening a second term.
+async fn grant_admin_team_subscription(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    command: AdminGrantTeamSubscriptionCommand,
+) -> AppMembershipResult<AdminTeamSubscriptionItem> {
+    validate_admin_team_grant(&command)?;
+    let tenant_id = command.subject.tenant_id;
+    let tenant_text = tenant_id_text(tenant_id);
+    let organization_id = command.organization_id.trim().to_owned();
+
+    // IAM owns organizations. Verify the target belongs to this tenant and is
+    // active before writing any membership-owned row for it.
+    let organization = organization_directory
+        .load_organization(&tenant_text, &organization_id)
+        .await
+        .map_err(|error| directory_error("load organization for team grant", error))?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found(
+                "organization_not_found: the target organization does not exist in this tenant",
+            )
+        })?;
+    if !organization.status.eq_ignore_ascii_case("active") {
+        return Err(CommerceServiceError::conflict(
+            "organization_inactive: the target organization is not active",
+        ));
+    }
+
+    let request_id = command.request_id.trim();
+    let grant_order_id = format!("admin-grant:{request_id}");
+    let order_no = format!("ADMIN-GRANT-{request_id}");
+    let idempotency_key = format!("admin-team-grant:{request_id}");
+    let numeric_organization_id = parse_membership_numeric_organization_scope(&organization_id);
+    let duration = MembershipTermDuration {
+        unit: command.duration_unit.clone(),
+        value: command.duration_value,
+    };
+    let requested_at = command.requested_at.trim().to_owned();
+
+    let mut tx = pool.begin().await.map_err(|error| {
+        store_error("failed to begin team subscription grant transaction", error)
+    })?;
+
+    // Serialize retries of the same idempotency key. Without this lock two
+    // concurrent retries can both pass the replay check before either inserts,
+    // producing two subscriptions for one operator action.
+    let grant_lock_key = format!("membership-admin-grant:{tenant_id}:{request_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(&grant_lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to lock admin team subscription grant", error))?;
+
+    let replayed: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS(
+            SELECT 1
+            FROM membership_subscription
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND source_order_id = $2
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(&grant_order_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to inspect team subscription grant replay", error))?;
+    if replayed {
+        tx.rollback().await.map_err(|error| {
+            store_error("failed to rollback replayed team subscription grant", error)
+        })?;
+        return load_admin_team_subscription(pool, tenant_id, &organization_id)
+            .await?
+            .ok_or_else(|| {
+                CommerceServiceError::not_found(
+                    "team_subscription_not_found: the granted subscription could not be reloaded",
+                )
+            });
+    }
+
+    let package = load_package_for_purchase(
+        &mut tx,
+        tenant_id,
+        numeric_organization_id,
+        command.package_id,
+    )
+    .await?;
+    let plan = load_plan_for_package(&mut tx, &package).await?;
+    if plan.audience != "team"
+        || package.item.audience != "team"
+        || package.item.category != "token"
+    {
+        return Err(CommerceServiceError::conflict(
+            "team_subscription_package_required: the selected package is not a sellable team token plan",
+        ));
+    }
+    let seat_min = package.item.seat_min.max(1);
+    let seat_max = package.item.seat_max.max(seat_min);
+    if command.seats < seat_min || command.seats > seat_max {
+        return Err(CommerceServiceError::conflict(format!(
+            "team_subscription_seat_range: seats must be between {seat_min} and {seat_max}"
+        )));
+    }
+
+    let current = sqlx::query(
+        r#"
+        SELECT ms.id,
+               ms.owner_user_id,
+               ms.status,
+               CAST(ms.expires_at AS TEXT) AS expires_at,
+               CAST(COALESCE(ms.seats_used, 0) AS INTEGER) AS seats_used,
+               COALESCE(ms.seat_policy, 'strict') AS seat_policy,
+               CAST(COALESCE(l.rank, 0) AS INTEGER) AS plan_rank
+        FROM membership_subscription ms
+        LEFT JOIN membership_plan l ON l.id = ms.plan_id
+        WHERE ms.tenant_id = CAST($1 AS TEXT)
+          AND ms.subject_type = 'organization'
+          AND ms.subject_id = CAST($2 AS TEXT)
+          AND ms.organization_binding_status = 'bound'
+          AND ms.status IN ('pending_activation', 'active', 'grace_period')
+        ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
+        LIMIT 1
+        FOR UPDATE OF ms
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(&organization_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to load organization team subscription", error))?;
+
+    let mut action = "purchase".to_owned();
+    let mut subscription_id = crate::entity_id::next_snowflake_id();
+    let mut owner_user_id = 0_i64;
+    let mut from_status = "pending".to_owned();
+    let mut audit_action = "activate".to_owned();
+
+    if let Some(row) = current.as_ref() {
+        let current_id = string_cell(row, "id");
+        let current_status = string_cell(row, "status");
+        let current_expires_at = string_cell(row, "expires_at");
+        let current_plan_rank = integer_cell(row, "plan_rank");
+        let current_seats_used = integer_cell(row, "seats_used");
+        let current_seat_policy = string_cell(row, "seat_policy");
+        owner_user_id = string_cell(row, "owner_user_id")
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(0);
+        if current_status == "pending_activation" {
+            return Err(CommerceServiceError::conflict(
+                "team_subscription_pending_activation: the organization already has a paid subscription awaiting activation",
+            ));
+        }
+        let still_running = current_expires_at.as_str() > requested_at.as_str();
+        if still_running {
+            if !command.extend_existing {
+                return Err(CommerceServiceError::conflict(
+                    "team_subscription_already_exists: the organization already has an active team subscription; extend it instead",
+                ));
+            }
+            if current_plan_rank > 0 && current_plan_rank != plan.rank {
+                return Err(CommerceServiceError::conflict(
+                    "team_subscription_plan_mismatch: extending a team subscription keeps its current plan",
+                ));
+            }
+            if current_seat_policy == "strict" && command.seats < current_seats_used {
+                return Err(CommerceServiceError::conflict(
+                    "seat_count_below_assigned: the new seat count is below the currently assigned seats",
+                ));
+            }
+            action = "renew".to_owned();
+            subscription_id = current_id;
+            from_status = current_status;
+            audit_action = "renew".to_owned();
+        } else {
+            // The sweep has not reached this row yet. Close it here so the new
+            // grant is the single current subscription for the organization.
+            sqlx::query(
+                r#"
+                UPDATE membership_subscription
+                SET status = 'expired',
+                    version = version + 1,
+                    updated_at = CAST($1 AS TIMESTAMPTZ)
+                WHERE id = $2
+                  AND tenant_id = CAST($3 AS TEXT)
+                  AND status IN ('active', 'grace_period')
+                "#,
+            )
+            .bind(&requested_at)
+            .bind(&current_id)
+            .bind(tenant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| {
+                store_error(
+                    "failed to close expired team subscription before grant",
+                    error,
+                )
+            })?;
+        }
+    }
+
+    if action == "purchase" {
+        owner_user_id = resolve_organization_owner_user_id(
+            organization_directory,
+            &tenant_text,
+            &organization_id,
+            command.subject.operator_id,
+        )
+        .await;
+    }
+    if owner_user_id <= 0 {
+        owner_user_id = command.subject.operator_id;
+    }
+
+    let submit = SubmitMembershipPurchaseCommand {
+        subject: AppMembershipSubject {
+            tenant_id,
+            organization_id: numeric_organization_id,
+            user_id: owner_user_id,
+        },
+        package_id: command.package_id,
+        order_uuid: grant_order_id.clone(),
+        membership_uuid: subscription_id.clone(),
+        order_no: order_no.clone(),
+        idempotency_key: idempotency_key.clone(),
+        requested_at: requested_at.clone(),
+        action: action.clone(),
+        seats: command.seats,
+        organization_subject_id: Some(organization_id.clone()),
+        duration_override: Some(duration.clone()),
+        grace_days_override: Some(0),
+        seats_explicit: true,
+    };
+    reserve_membership_purchase(&mut tx, &submit).await?;
+    let activated_at = current_timestamp_string();
+    activate_membership_subscription_records(
+        &mut tx,
+        &subscription_id,
+        &grant_order_id,
+        tenant_id,
+        owner_user_id,
+        &order_no,
+        &idempotency_key,
+        &activated_at,
+    )
+    .await?;
+    insert_admin_team_grant_change_log(
+        &mut tx,
+        &command,
+        &organization_id,
+        numeric_organization_id,
+        &subscription_id,
+        owner_user_id,
+        &audit_action,
+        &from_status,
+        &duration,
+        &activated_at,
+    )
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|error| store_error("failed to commit team subscription grant", error))?;
+
+    load_admin_team_subscription(pool, tenant_id, &organization_id)
+        .await?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found(
+                "team_subscription_not_found: the granted subscription could not be reloaded",
+            )
+        })
+}
+
+fn validate_admin_team_grant(
+    command: &AdminGrantTeamSubscriptionCommand,
+) -> AppMembershipResult<()> {
+    if command.organization_id.trim().is_empty() {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_grant_organization_required: organization id is required",
+        ));
+    }
+    if command.package_id <= 0 {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_grant_package_required: a team package is required",
+        ));
+    }
+    if !(1..=10_000).contains(&command.seats) {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_grant_seats_invalid: seats must be between 1 and 10000",
+        ));
+    }
+    let request_id = command.request_id.trim();
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_grant_request_id_invalid: requestId is required and must be at most 128 characters",
+        ));
+    }
+    if request_id.chars().any(char::is_whitespace) {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_grant_request_id_invalid: requestId must not contain whitespace",
+        ));
+    }
+    if let Some(reason) = command.reason.as_deref() {
+        if reason.trim().chars().count() > 200 {
+            return Err(CommerceServiceError::validation(
+                "team_subscription_grant_reason_too_long: the grant note must be at most 200 characters",
+            ));
+        }
+    }
+    MembershipTermDuration {
+        unit: command.duration_unit.clone(),
+        value: command.duration_value,
+    }
+    .validate()?;
+    Ok(())
+}
+
+/// Resolves the organization owner as the grant beneficiary.
+///
+/// A trial must belong to the customer, not to the platform operator who
+/// opened it: the subscription owner holds the seat pool and the credit
+/// account. IAM owns the role vocabulary, so the owner fact comes from the IAM
+/// directory port; when it cannot be resolved the operator becomes the owner so
+/// provisioning never fails for a directory read.
+async fn resolve_organization_owner_user_id(
+    organization_directory: &dyn IamOrganizationDirectory,
+    tenant_id: &str,
+    organization_id: &str,
+    fallback_user_id: i64,
+) -> i64 {
+    match organization_directory
+        .load_organization_owner_user_id(tenant_id, organization_id)
+        .await
+    {
+        Ok(Some(user_id)) => user_id
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|user_id| *user_id > 0)
+            .unwrap_or(fallback_user_id),
+        _ => fallback_user_id,
+    }
+}
+
+fn parse_membership_numeric_organization_scope(value: &str) -> i64 {
+    value.trim().parse::<i64>().unwrap_or(0).max(0)
+}
+
+/// Writes the operator grant to the subscription change log.
+///
+/// `action` is `activate` for a new term and `renew` for an extension, both of
+/// which the change-log CHECK constraint already allows. The operator note is
+/// kept in metadata so the `reason` column stays a stable machine marker.
+#[allow(clippy::too_many_arguments)]
+async fn insert_admin_team_grant_change_log(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &AdminGrantTeamSubscriptionCommand,
+    organization_id: &str,
+    numeric_organization_id: i64,
+    subscription_id: &str,
+    owner_user_id: i64,
+    action: &str,
+    from_status: &str,
+    duration: &MembershipTermDuration,
+    created_at: &str,
+) -> AppMembershipResult<()> {
+    let metadata = serde_json::json!({
+        "mode": "admin_team_grant",
+        "seats": command.seats,
+        "durationUnit": duration.normalized_unit(),
+        "durationValue": duration.value,
+        "requestId": command.request_id.trim(),
+        "organizationId": organization_id,
+        "grantNote": command.reason.as_deref().unwrap_or("").trim(),
+    });
+    let tenant_text = command.subject.tenant_id.to_string();
+    let organization_text = numeric_organization_id.to_string();
+    let owner_text = owner_user_id.to_string();
+    let operator_text = command.subject.operator_id.to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO membership_change_log
+            (id, uuid, tenant_id, organization_id, subscription_id, user_id, action,
+             from_status, to_status, from_plan_id, operator_id, operator_type, reason,
+             metadata, created_at)
+        VALUES
+            ($1, $2, CAST($3 AS TEXT), $4, $5, $6, $7, $8, 'active', NULL, $9, 'user',
+             'admin_team_subscription_grant', $10::JSONB, CAST($11 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(crate::entity_id::next_snowflake_i64())
+    .bind(sdkwork_utils_rust::uuid())
+    .bind(&tenant_text)
+    .bind(&organization_text)
+    .bind(subscription_id)
+    .bind(&owner_text)
+    .bind(action)
+    .bind(from_status)
+    .bind(&operator_text)
+    .bind(metadata.to_string())
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to insert team subscription grant audit", error))?;
+    Ok(())
 }
 
 /// App-surface variant of [`allocate_admin_team_seats`].
@@ -9589,6 +10098,52 @@ fn add_days_to_timestamp(timestamp: &str, days: i64) -> String {
     format_unix_timestamp(seconds + days.max(0) * 86_400)
 }
 
+/// Resolves the exclusive end instant of one subscription term.
+///
+/// A paid purchase keeps the package's fixed day count (`duration_override` is
+/// `None`). An operator grant names a calendar unit, so a one-month term ends
+/// on the same day of the next month and a one-year term on the same calendar
+/// day next year instead of drifting by 30/365 fixed days.
+fn resolve_membership_term_end(
+    start: &str,
+    package_days: i64,
+    duration: Option<&crate::MembershipTermDuration>,
+) -> AppMembershipResult<String> {
+    let Some(duration) = duration else {
+        return Ok(add_days_to_timestamp(start, package_days));
+    };
+    duration.validate()?;
+    match duration.normalized_unit().as_str() {
+        "day" => {
+            let seconds = parse_timestamp(start).ok_or_else(|| {
+                CommerceServiceError::validation("membership term start is not a valid timestamp")
+            })?;
+            Ok(format_unix_timestamp(seconds + duration.value * 86_400))
+        }
+        "month" => add_calendar_months_to_timestamp(start, duration.value),
+        "year" => add_calendar_months_to_timestamp(start, duration.value * 12),
+        _ => Err(CommerceServiceError::validation(
+            "membership term unit must be day, month, or year",
+        )),
+    }
+}
+
+fn add_calendar_months_to_timestamp(timestamp: &str, months: i64) -> AppMembershipResult<String> {
+    let naive =
+        NaiveDateTime::parse_from_str(timestamp.trim(), "%Y-%m-%d %H:%M:%S").map_err(|_| {
+            CommerceServiceError::validation("membership term start is not a valid timestamp")
+        })?;
+    let months = u32::try_from(months).map_err(|_| {
+        CommerceServiceError::validation("membership term length is outside the accepted range")
+    })?;
+    let next = naive
+        .checked_add_months(Months::new(months))
+        .ok_or_else(|| {
+            CommerceServiceError::validation("membership term end is outside the accepted range")
+        })?;
+    Ok(next.format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
 fn parse_timestamp(timestamp: &str) -> Option<i64> {
     let (date, time) = timestamp.trim().split_once(' ')?;
     let mut date_parts = date.split('-');
@@ -10338,5 +10893,109 @@ mod tests {
         );
         // An empty ledger is the other idempotent case: no rows, no work.
         assert!(departed_seat_assignments(&[], &["u-1".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn paid_purchase_term_end_keeps_the_package_day_count() {
+        let end =
+            resolve_membership_term_end("2026-01-01 00:00:00", 30, None).expect("package duration");
+        assert_eq!(end, "2026-01-31 00:00:00");
+    }
+
+    #[test]
+    fn operator_term_end_uses_calendar_months_and_years() {
+        // A one-month trial opened on Jan 31 must not roll into March.
+        let month = resolve_membership_term_end(
+            "2026-01-31 00:00:00",
+            30,
+            Some(&MembershipTermDuration {
+                unit: "month".to_owned(),
+                value: 1,
+            }),
+        )
+        .expect("month term");
+        assert_eq!(month, "2026-02-28 00:00:00");
+
+        // A leap-day yearly term clamps to the next year's last day of February.
+        let year = resolve_membership_term_end(
+            "2024-02-29 00:00:00",
+            365,
+            Some(&MembershipTermDuration {
+                unit: "year".to_owned(),
+                value: 1,
+            }),
+        )
+        .expect("year term");
+        assert_eq!(year, "2025-02-28 00:00:00");
+
+        let days = resolve_membership_term_end(
+            "2026-01-01 00:00:00",
+            30,
+            Some(&MembershipTermDuration {
+                unit: "day".to_owned(),
+                value: 7,
+            }),
+        )
+        .expect("day term");
+        assert_eq!(days, "2026-01-08 00:00:00");
+    }
+
+    #[test]
+    fn operator_term_validation_rejects_units_and_lengths_outside_the_contract() {
+        let invalid = MembershipTermDuration {
+            unit: "week".to_owned(),
+            value: 1,
+        };
+        assert!(invalid.validate().is_err());
+        assert!(MembershipTermDuration {
+            unit: "month".to_owned(),
+            value: 0,
+        }
+        .validate()
+        .is_err());
+        assert!(MembershipTermDuration {
+            unit: "year".to_owned(),
+            value: 11,
+        }
+        .validate()
+        .is_err());
+        assert!(MembershipTermDuration {
+            unit: "day".to_owned(),
+            value: MembershipTermDuration::MAX_TERM_DAYS + 1,
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn operator_grant_rejects_missing_identity_and_oversized_notes() {
+        let command = AdminGrantTeamSubscriptionCommand {
+            subject: AdminMembershipSubject {
+                tenant_id: 100001,
+                organization_id: 0,
+                operator_id: 7,
+                operator_type: 1,
+            },
+            organization_id: " ".to_owned(),
+            package_id: 1,
+            seats: 1,
+            duration_unit: "day".to_owned(),
+            duration_value: 7,
+            extend_existing: true,
+            reason: None,
+            request_id: "req-1".to_owned(),
+            requested_at: "2026-01-01 00:00:00".to_owned(),
+        };
+        assert!(validate_admin_team_grant(&command).is_err());
+
+        let mut command = AdminGrantTeamSubscriptionCommand {
+            organization_id: "1001".to_owned(),
+            request_id: "req with space".to_owned(),
+            ..command
+        };
+        assert!(validate_admin_team_grant(&command).is_err());
+        command.request_id = "req-1".to_owned();
+        command.reason = Some("x".repeat(201));
+        assert!(validate_admin_team_grant(&command).is_err());
     }
 }

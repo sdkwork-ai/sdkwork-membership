@@ -28,11 +28,11 @@ use sdkwork_membership_repository_sqlx::{
     is_valid_membership_audience, is_valid_membership_billing_cycle, is_valid_membership_category,
     is_valid_membership_purchase_model, is_valid_membership_qualification_type,
     is_valid_membership_seat_policy, AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand,
-    AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
-    AdminMembershipPlanMutation, AdminMembershipProgramContactMutation,
-    AdminMembershipProgramTierMutation, AdminMembershipQualificationItem, AdminMembershipStore,
-    AdminMembershipSubject, AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand,
-    AdminTeamSeatReconciliation,
+    AdminGrantTeamSubscriptionCommand, AdminMembershipPackageGroupMutation,
+    AdminMembershipPackageMutation, AdminMembershipPlanMutation,
+    AdminMembershipProgramContactMutation, AdminMembershipProgramTierMutation,
+    AdminMembershipQualificationItem, AdminMembershipStore, AdminMembershipSubject,
+    AdminReconcileTeamSeatsCommand, AdminReleaseTeamSeatCommand, AdminTeamSeatReconciliation,
     AdminUpdateTeamSeatPolicyCommand, AppMembershipBenefitItem, AppMembershipEntityIdGenerator,
     CreateAdminMembershipPackageCommand, CreateAdminMembershipPackageGroupCommand,
     CreateAdminMembershipPlanCommand, DeleteAdminMembershipPackageCommand,
@@ -112,6 +112,22 @@ struct AdminTeamSubscriptionsQuery {
     page: Option<i64>,
     page_size: Option<i64>,
     cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSubscriptionGrantRequest {
+    organization_id: Option<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    package_id: Option<i64>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    seats: Option<i64>,
+    duration_unit: Option<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    duration_value: Option<i64>,
+    extend_existing: Option<bool>,
+    reason: Option<String>,
+    idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,6 +342,10 @@ pub fn admin_membership_router_with_store(
             get(list_team_subscriptions),
         )
         .route(
+            "/backend/v3/api/memberships/team_subscriptions/grant",
+            post(grant_team_subscription),
+        )
+        .route(
             "/backend/v3/api/memberships/team_seats",
             get(list_team_seats).post(assign_team_seat),
         )
@@ -411,7 +431,7 @@ async fn create_plan(
     headers: HeaderMap,
     body: Bytes,
 ) -> axum::response::Response {
-    finish_api_created(
+    finish_api_json(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
@@ -699,13 +719,12 @@ async fn create_package_group(
             )?;
             let input = normalize_package_group_mutation(request)?;
             let request_id = request_id(&headers)?;
-            let package_group_id =
-                state
-                    .entity_id_generator
-                    .generate_entity_id()
-                    .map_err(|e| {
-                        ApiProblem::from_service("membership package group id generation failed", e)
-                    })?;
+            let package_group_id = state
+                .entity_id_generator
+                .generate_entity_id()
+                .map_err(|e| {
+                    ApiProblem::from_service("membership package group id generation failed", e)
+                })?;
             let item = state
                 .store
                 .create_admin_membership_package_group(CreateAdminMembershipPackageGroupCommand {
@@ -1103,6 +1122,81 @@ async fn list_team_subscriptions(
     )
 }
 
+/// `POST /backend/v3/api/memberships/team_subscriptions/grant`.
+///
+/// Opens (or extends) an organization seat subscription without an order:
+/// the operator picks a sellable team token package, a seat count, and a
+/// calendar term. The command is idempotent by `requestId` and the granted
+/// subscription expires at the requested calendar end with no grace period.
+async fn grant_team_subscription(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_created(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request =
+                parse_body::<AdminTeamSubscriptionGrantRequest>(&body, "team subscription grant")?;
+            let organization_id =
+                require_admin_organization_id(request.organization_id.as_deref())?;
+            let package_id = request
+                .package_id
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    ApiProblem::bad_request("packageId must be a positive int64 value")
+                })?;
+            let seats = request
+                .seats
+                .filter(|value| *value > 0)
+                .ok_or_else(|| ApiProblem::bad_request("seats must be a positive int64 value"))?;
+            let duration_value = request
+                .duration_value
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    ApiProblem::bad_request("durationValue must be a positive int64 value")
+                })?;
+            let duration_unit = normalize_team_term_unit(request.duration_unit.as_deref())?;
+            let idempotency_key = normalize_required_text(
+                request.idempotency_key.as_deref(),
+                "idempotencyKey",
+                MAX_CODE_LEN,
+            )?;
+            let reason = normalize_optional_bounded_text(request.reason.as_deref(), "reason", 200)?;
+            let item = state
+                .store
+                .grant_admin_team_subscription(AdminGrantTeamSubscriptionCommand {
+                    subject,
+                    organization_id,
+                    package_id,
+                    seats,
+                    duration_unit,
+                    duration_value,
+                    extend_existing: request.extend_existing.unwrap_or(true),
+                    reason,
+                    request_id: idempotency_key,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+/// Normalizes the operator term unit to the storage vocabulary.
+fn normalize_team_term_unit(value: Option<&str>) -> Result<String, ApiProblem> {
+    let unit = value.unwrap_or_default().trim().to_ascii_lowercase();
+    if !matches!(unit.as_str(), "day" | "month" | "year") {
+        return Err(ApiProblem::bad_request(
+            "durationUnit must be day, month, or year",
+        ));
+    }
+    Ok(unit)
+}
+
 fn admin_membership_subject_from_context(
     ctx: &WebRequestContext,
 ) -> Result<AdminMembershipSubject, ApiProblem> {
@@ -1352,8 +1446,15 @@ fn map_admin_team_seat_error(error: CommerceServiceError) -> ApiProblem {
         | "team_subscription_already_unbound"
         | "team_organization_already_subscribed"
         | "team_subscription_already_exists"
-        | "seat_count_below_assigned" => ApiProblem::conflict(message).with_reason(reason),
-        "seat_assignment_not_found" | "team_subscription_not_found" => {
+        | "seat_count_below_assigned"
+        | "organization_inactive"
+        | "team_subscription_package_required"
+        | "team_subscription_seat_range"
+        | "team_subscription_plan_mismatch"
+        | "team_subscription_pending_activation" => {
+            ApiProblem::conflict(message).with_reason(reason)
+        }
+        "seat_assignment_not_found" | "team_subscription_not_found" | "organization_not_found" => {
             ApiProblem::not_found(message).with_reason(reason)
         }
         "not_organization_member" => ApiProblem::bad_request(message).with_reason(reason),

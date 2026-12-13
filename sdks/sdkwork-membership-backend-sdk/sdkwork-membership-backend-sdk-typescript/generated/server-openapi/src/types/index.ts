@@ -35,12 +35,13 @@ export type { AdminMembershipCatalogMetaResponse } from './admin-membership-cata
 export type { TeamSubscriptionStatus } from './team-subscription-status';
 export type { AdminTeamSubscriptionItem } from './admin-team-subscription-item';
 export type { AdminTeamSubscriptionListResponse } from './admin-team-subscription-list-response';
+export type { AdminTeamSubscriptionGrantRequest } from './admin-team-subscription-grant-request';
+export type { AdminTeamSubscriptionResponse } from './admin-team-subscription-response';
 export type { MembershipAudience } from './membership-audience';
 export type { AdminMembershipQualificationItem } from './admin-membership-qualification-item';
 export type { AdminTeamSeatItem } from './admin-team-seat-item';
 export type { AdminTeamSeatListResponse } from './admin-team-seat-list-response';
 export type { AdminTeamSeatResponse } from './admin-team-seat-response';
-export type { AdminTeamSubscriptionResponse } from './admin-team-subscription-response';
 export type { AdminTeamSeatAssignCommand } from './admin-team-seat-assign-command';
 export type { AdminTeamSeatPolicyCommand } from './admin-team-seat-policy-command';
 export type { AdminTeamSeatsReconcileCommand } from './admin-team-seats-reconcile-command';

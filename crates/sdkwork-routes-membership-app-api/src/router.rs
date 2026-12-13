@@ -1051,6 +1051,9 @@ fn build_submit_purchase_command(
         // subject for team plans.
         seats: 1,
         organization_subject_id: None,
+        duration_override: None,
+        grace_days_override: None,
+        seats_explicit: false,
     })
 }
 

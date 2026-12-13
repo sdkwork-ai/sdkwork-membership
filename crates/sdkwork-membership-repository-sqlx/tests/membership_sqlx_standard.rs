@@ -246,7 +246,10 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
 
     // Team fulfillment binds the subscription to the IAM organization subject.
     assert!(POSTGRES_SOURCE.contains("'organization', CAST($5 AS TEXT)"));
-    assert!(POSTGRES_SOURCE.contains("$13::timestamptz + INTERVAL '7 days', 0, $19, 0, 'strict', 1"));
+    // The grant path supplies `grace_until` explicitly so an operator trial can
+    // end at `expires_at` with no renewal grace; the paid path still binds a
+    // seven-day grace instant computed by the caller.
+    assert!(POSTGRES_SOURCE.contains("$21::timestamptz, 0, $19, 0, 'strict', 1"));
     assert!(POSTGRES_SOURCE.contains("AND ms.subject_type = 'organization'"));
     assert!(POSTGRES_SOURCE.contains("AND ms.subject_id = CAST($2 AS TEXT)"));
     assert!(POSTGRES_SOURCE.contains("seat_purchase"));
@@ -304,10 +307,15 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
     // be licensed are exactly the ones that hold no seat yet. The store still
     // never reads a count, an organization projection, or a member record type,
     // and it never joins IAM tables — the port owns every roster fact.
+    //
+    // `load_organization(` is the third intended exception and exists only for
+    // the operator seat-subscription grant: an administration command must
+    // verify that its target organization belongs to the caller tenant and is
+    // active before writing a subscription for it. The read models still never
+    // project IAM organization data.
     for removed in [
         "count_active_members(",
         "count_active_members_matching(",
-        "load_organization(",
         "IamOrganizationMemberRecord",
     ] {
         assert!(
@@ -318,6 +326,10 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
     assert!(
         POSTGRES_SOURCE.contains("filter_active_member_ids("),
         "member-removal reconciliation must ask the IAM port which assigned users are still members",
+    );
+    assert!(
+        POSTGRES_SOURCE.contains("load_organization("),
+        "the operator grant must verify its target organization through the IAM port",
     );
     for forbidden in [
         "iam_organization",
