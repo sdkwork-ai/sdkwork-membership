@@ -14,7 +14,7 @@ pub use coupon_subscription_revoke_types::{
     CouponSubscriptionRevokeFuture, MembershipCouponSubscriptionRevokePort,
     RevokeCouponSubscriptionCommand, RevokeCouponSubscriptionOutcome,
 };
-pub use entity_id::TimestampMembershipEntityIdGenerator;
+pub use entity_id::SnowflakeMembershipEntityIdGenerator;
 pub use postgres::PostgresCommerceMembershipStore;
 pub use purchase_refund_types::{
     CompensateMembershipPurchaseCommand, CompensateMembershipPurchaseOutcome,

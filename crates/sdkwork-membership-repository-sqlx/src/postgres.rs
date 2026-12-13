@@ -5458,7 +5458,7 @@ async fn insert_seat_expansion_change_log(
              $7, 'user', $8, $9::JSONB, CAST($10 AS TIMESTAMPTZ))
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_i64())
     .bind(sdkwork_utils_rust::uuid())
     .bind(command.subject.tenant_id.to_string())
     .bind(command.subject.organization_id.to_string())
@@ -6782,7 +6782,7 @@ async fn insert_membership_change_log(
         ON CONFLICT (id) DO NOTHING
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_i64())
     .bind(sdkwork_utils_rust::uuid())
     .bind(string_cell(row, "tenant_id"))
     .bind(string_cell(row, "organization_id"))
@@ -7406,7 +7406,7 @@ async fn insert_seat_change_log(
              CAST($11 AS TIMESTAMPTZ))
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_i64())
     .bind(sdkwork_utils_rust::uuid())
     .bind(tenant_id)
     .bind(organization_id)
@@ -7600,7 +7600,7 @@ async fn assign_team_seat(
              NULL, NULL, NULL, 0, CAST($12 AS TIMESTAMPTZ), CAST($12 AS TIMESTAMPTZ))
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_id())
     .bind(sdkwork_utils_rust::uuid())
     .bind(&scope.tenant_id)
     .bind(&scope.organization_id)

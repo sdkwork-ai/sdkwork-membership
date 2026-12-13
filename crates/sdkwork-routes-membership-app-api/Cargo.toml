@@ -18,6 +18,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 sdkwork_contract_service.workspace = true
+sdkwork-database-id.workspace = true
 sdkwork_membership_service.workspace = true
 sdkwork_membership_repository_sqlx.workspace = true
 sdkwork_membership_service_host.workspace = true

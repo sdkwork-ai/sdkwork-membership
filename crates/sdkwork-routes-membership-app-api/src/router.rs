@@ -5,9 +5,7 @@
 //! standard `SdkWorkApiResponse` / `application/problem+json` envelopes defined
 //! in `API_SPEC.md` §15–§16. No handler hand-builds a wire envelope.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
@@ -22,6 +20,7 @@ use crate::response::{
 };
 use crate::subject::{numeric_runtime_subject_from_context, public_tenant_id};
 use sdkwork_contract_service::CommerceServiceError;
+use sdkwork_database_id::SnowflakeIdGenerator;
 use sdkwork_membership_repository_sqlx::shared::{
     current_timestamp_string, normalize_optional_text,
 };
@@ -174,16 +173,45 @@ struct SubmitMembershipPurchaseRequest {
     coupon_id: Option<String>,
 }
 
-#[derive(Debug, Default)]
-pub struct TimestampMembershipEntityIdGenerator {
-    sequence: AtomicU64,
+/// Mints membership entity ids as snowflake numeric strings
+/// (SUBJECT_ID_SPEC); see the repository generator for the rationale.
+/// Node id from `SDKWORK_MEMBERSHIP_SNOWFLAKE_NODE_ID` (0..=1023).
+pub struct SnowflakeMembershipEntityIdGenerator {
+    generator: SnowflakeIdGenerator,
 }
 
-impl AppMembershipEntityIdGenerator for TimestampMembershipEntityIdGenerator {
-    fn generate_entity_uuid(&self) -> AppMembershipResult<String> {
-        let now = current_unix_timestamp();
-        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        Ok(format!("membership-{now}-{sequence:016x}"))
+impl std::fmt::Debug for SnowflakeMembershipEntityIdGenerator {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SnowflakeMembershipEntityIdGenerator")
+            .field("node_id", &self.generator.node_id())
+            .finish()
+    }
+}
+
+impl Default for SnowflakeMembershipEntityIdGenerator {
+    fn default() -> Self {
+        let node_id = std::env::var("SDKWORK_MEMBERSHIP_SNOWFLAKE_NODE_ID")
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|node_id| *node_id <= 1023)
+            .unwrap_or(15);
+        Self {
+            generator: SnowflakeIdGenerator::new(node_id)
+                .expect("membership snowflake node id must be valid (0..=1023)"),
+        }
+    }
+}
+
+impl AppMembershipEntityIdGenerator for SnowflakeMembershipEntityIdGenerator {
+    fn generate_entity_id(&self) -> AppMembershipResult<String> {
+        loop {
+            match self.generator.generate() {
+                Ok(id) if id > 0 => return Ok(id.to_string()),
+                Ok(_) => continue,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
     }
 }
 
@@ -269,7 +297,7 @@ fn list_query_with_category(
 pub fn app_membership_router_with_postgres_pool(pool: PgPool) -> Router {
     app_membership_router_with_store(
         Arc::new(PostgresCommerceMembershipStore::new(pool)),
-        Arc::new(TimestampMembershipEntityIdGenerator::default()),
+        Arc::new(SnowflakeMembershipEntityIdGenerator::default()),
     )
 }
 
@@ -1005,7 +1033,7 @@ fn build_submit_purchase_command(
 ) -> Result<SubmitMembershipPurchaseCommand, ApiProblem> {
     let membership_uuid = state
         .entity_id_generator
-        .generate_entity_uuid()
+        .generate_entity_id()
         .map_err(|e| ApiProblem::from_service("membership purchase id generation failed", e))?;
     let requested_at = current_timestamp_string();
 
@@ -1024,13 +1052,6 @@ fn build_submit_purchase_command(
         seats: 1,
         organization_subject_id: None,
     })
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 // ── Organization (team) seat licensing ─────────────────────────────────────

@@ -237,7 +237,7 @@ pub type AdminMembershipFuture<'a, T> =
     Pin<Box<dyn Future<Output = AppMembershipResult<T>> + Send + 'a>>;
 
 pub trait AppMembershipEntityIdGenerator {
-    fn generate_entity_uuid(&self) -> AppMembershipResult<String>;
+    fn generate_entity_id(&self) -> AppMembershipResult<String>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

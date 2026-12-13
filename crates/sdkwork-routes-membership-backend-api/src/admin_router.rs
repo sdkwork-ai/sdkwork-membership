@@ -40,7 +40,7 @@ use sdkwork_membership_repository_sqlx::{
     ListAdminMembershipPackageGroupsQuery, ListAdminMembershipPackagesQuery,
     ListAdminMembershipPlansQuery, ListAdminTeamSeatsQuery, ListAdminTeamSubscriptionsQuery,
     PostgresCommerceMembershipStore, RetrieveAdminMembershipMemberQuery,
-    TimestampMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
+    SnowflakeMembershipEntityIdGenerator, UpdateAdminMembershipMemberStatusCommand,
     UpdateAdminMembershipPackageCommand, UpdateAdminMembershipPackageGroupCommand,
     UpdateAdminMembershipPlanCommand, UpdateAdminMembershipProgramCommand,
 };
@@ -270,7 +270,7 @@ pub fn admin_membership_router_with_postgres_pool(pool: PgPool) -> Router {
     let store = Arc::new(PostgresCommerceMembershipStore::new(pool));
     admin_membership_router_with_store(
         store,
-        Arc::new(TimestampMembershipEntityIdGenerator::default()),
+        Arc::new(SnowflakeMembershipEntityIdGenerator::default()),
     )
 }
 
@@ -420,7 +420,7 @@ async fn create_plan(
             let request_id = request_id(&headers)?;
             let plan_id = state
                 .entity_id_generator
-                .generate_entity_uuid()
+                .generate_entity_id()
                 .map_err(|e| ApiProblem::from_service("membership plan id generation failed", e))?;
             let item = state
                 .store
@@ -558,7 +558,7 @@ async fn create_package(
             let request_id = request_id(&headers)?;
             let package_id = state
                 .entity_id_generator
-                .generate_entity_uuid()
+                .generate_entity_id()
                 .map_err(|e| {
                     ApiProblem::from_service("membership package id generation failed", e)
                 })?;
@@ -701,7 +701,7 @@ async fn create_package_group(
             let package_group_id =
                 state
                     .entity_id_generator
-                    .generate_entity_uuid()
+                    .generate_entity_id()
                     .map_err(|e| {
                         ApiProblem::from_service("membership package group id generation failed", e)
                     })?;

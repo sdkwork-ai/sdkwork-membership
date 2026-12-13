@@ -76,7 +76,7 @@ pub(crate) async fn record_fulfillment_snapshot(
                   idempotency_key, paid_at::TEXT AS paid_at
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_id())
     .bind(command.subject.tenant_id)
     .bind(command.subject.organization_id)
     .bind(command.subject.user_id)
@@ -429,7 +429,7 @@ async fn claim_refund_receipt(
         RETURNING id
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_id())
     .bind(command.subject.tenant_id)
     .bind(command.subject.organization_id)
     .bind(command.refund_id.trim())

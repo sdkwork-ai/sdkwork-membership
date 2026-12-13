@@ -450,7 +450,7 @@ async fn claim_revocation(
         RETURNING id
         "#,
     )
-    .bind(sdkwork_utils_rust::uuid())
+    .bind(crate::entity_id::next_snowflake_id())
     .bind(command.subject.tenant_id)
     .bind(command.subject.organization_id)
     .bind(command.subject.user_id)
