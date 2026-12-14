@@ -299,6 +299,9 @@ describe("shared subscription catalog team capability", () => {
     await waitFor(() => {
       expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
     });
+    // The bound organization's header stays: it tells the seat manager which
+    // organization the summary and directory below belong to.
+    expect(view.container.querySelector("[data-team-plan-header]")?.textContent).toContain("Acme");
     expect(view.container.querySelector("[data-team-seat-directory]")).not.toBeNull();
     expect(view.container.querySelector("[data-team-seat-policy]")).not.toBeNull();
     expect(await screen.findByText("Team Pro")).toBeInTheDocument();
@@ -440,14 +443,16 @@ describe("shared subscription catalog team capability", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
-    // The platform-scoped page keeps selling: plans render under the scope notice
-    // and no organization list is shown up front.
+    // The platform-scoped page keeps selling: plans render without an up-front
+    // "no organization" display, and no organization list is shown up front.
     await waitFor(() => {
       expect(view.container.querySelector('[data-team-plan-error="organization_scope_required"]'))
         .not.toBeNull();
     });
-      expect(view.container.querySelectorAll("[data-team-organization-option]")).toHaveLength(0);
-
+    expect(view.container.querySelectorAll("[data-team-organization-option]")).toHaveLength(0);
+    expect(view.container.querySelector("[data-team-plan-header]")).toBeNull();
+    expect(screen.queryByText("所属组织")).toBeNull();
+    expect(screen.queryByText("未选择组织")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
     
 
@@ -465,7 +470,7 @@ describe("shared subscription catalog team capability", () => {
   });
 
   it("keeps selling to an account that belongs to no team organization", async () => {
-    const { port } = createFakePort({
+    const { port, startCheckout } = createFakePort({
       memberships: [{ isPrimary: true, organizationId: "0", status: "active" }],
       overview: personalOverview,
       overviewError: new SdkworkTeamSubscriptionError(
@@ -483,11 +488,22 @@ describe("shared subscription catalog team capability", () => {
         view.container.querySelector('[data-team-plan-error="organization_scope_required"]'),
       ).not.toBeNull();
     });
-    // The old behaviour dead-ended here. Plans stay purchasable, and the purchase
-    // step routes the buyer into enterprise certification instead.
-    expect(
-      screen.getByText("当前账号不属于任何团队组织，完成企业认证后即可购买。"),
-    ).toBeInTheDocument();
+    // The page makes no up-front organization judgment: the plans stay purchasable
+    // with no "no organization" notice or header.
+    expect(view.container.querySelector("[data-team-plan-cards]")).not.toBeNull();
+    expect(view.container.querySelector("[data-team-plan-header]")).toBeNull();
+    expect(screen.queryByText("未选择组织")).toBeNull();
+    expect(screen.queryByText("当前账号不属于任何团队组织，完成企业认证后即可购买。")).toBeNull();
+
+    // The buyer learns about the missing organization only when they place the
+    // order; the purchase step routes them into enterprise certification.
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    await waitFor(() => {
+      expect(
+        view.container.querySelector("[data-team-organization-confirmation]"),
+      ).not.toBeNull();
+    });
+    expect(startCheckout).not.toHaveBeenCalled();
   });
 
   it("offers the team plans to an account without an organization", async () => {
@@ -504,6 +520,10 @@ describe("shared subscription catalog team capability", () => {
     await waitFor(() => {
       expect(view.container.querySelector("[data-team-plan-cards]")).not.toBeNull();
     });
+    // No organization is announced up front; the order step makes the judgment.
+    expect(view.container.querySelector("[data-team-plan-header]")).toBeNull();
+    expect(screen.queryByText("所属组织")).toBeNull();
+    expect(screen.queryByText("未选择组织")).toBeNull();
     // No organization scope, no seat directory.
     expect(view.container.querySelector("[data-team-seat-directory]")).toBeNull();
     expect(view.container.querySelector("[data-team-organization-bind]")).toBeNull();

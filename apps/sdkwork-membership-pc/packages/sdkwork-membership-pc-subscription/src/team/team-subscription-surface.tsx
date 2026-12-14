@@ -12,7 +12,6 @@ import {
   type SdkworkTeamCheckoutOrganizationDecision,
 } from "./team-checkout-organization-modal";
 import { SdkworkTeamOrganizationBindPanel } from "./team-organization-bind-panel";
-import { SdkworkTeamOrganizationSelector } from "./team-organization-selector";
 import { SdkworkTeamPlanCards, type SdkworkTeamBuyRequest } from "./team-plan-cards";
 import { resolveTeamPlanErrorCopy } from "./team-plan-error-copy";
 import { formatTeamCnyAmount } from "./team-plan-pricing";
@@ -246,8 +245,6 @@ export function SdkworkTeamSubscriptionSurface() {
   const [isExpanding, setIsExpanding] = useState(false);
   const [checkout, setCheckout] = useState<PendingTeamCheckout | null>(null);
   const [organizationNames, setOrganizationNames] = useState<Record<string, string>>({});
-  const [isSwitching, setIsSwitching] = useState(false);
-  const [switchError, setSwitchError] = useState<SdkworkTeamSubscriptionError | null>(null);
   const [isBinding, setIsBinding] = useState(false);
   const [bindErrorReason, setBindErrorReason] = useState<SdkworkTeamErrorReason | null>(null);
   /**
@@ -321,58 +318,6 @@ export function SdkworkTeamSubscriptionSurface() {
       return name ? { ...organization, organizationName: name } : organization;
     },
   );
-
-  /**
-   * Switches the session to the selected team organization, then re-reads the
-   * overview and roster so the surface reflects the new principal.
-   */
-  const handleSwitchOrganization = useCallback((organizationId: string): void => {
-    if (isSwitching) {
-      return;
-    }
-    setIsSwitching(true);
-    setSwitchError(null);
-    void port.switchOrganization(organizationId)
-      .then(() => {
-        onNotify(
-          copy("token_plan.team.organization_switched", "已切换到所选团队组织。"),
-          "success",
-        );
-        return bootstrap();
-      })
-      .catch((error: unknown) => {
-        setSwitchError(normalizeSdkworkTeamError(error));
-      })
-      .finally(() => {
-        setIsSwitching(false);
-      });
-  }, [bootstrap, copy, isSwitching, onNotify, port]);
-
-  const switchErrorCopy = switchError ? resolveTeamPlanErrorCopy(switchError.reason) : null;
-  const switchErrorNotice = switchError && switchErrorCopy ? (
-    <div className="mt-3" data-team-organization-switch-error={switchError.reason}>
-      <StatusNotice tone="danger">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm">{copy(switchErrorCopy.key, switchErrorCopy.fallback)}</span>
-          {switchError.reason === "organization_sign_in_required" ? (
-            <Button onClick={onLoginRequired} type="button">
-              <LogIn aria-hidden="true" className="h-4 w-4" />
-              {copy("nav.signin", "登录")}
-            </Button>
-          ) : (
-            <Button
-              onClick={() => { setSwitchError(null) }}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              {copy("close", "关闭")}
-            </Button>
-          )}
-        </div>
-      </StatusNotice>
-    </div>
-  ) : null;
 
   /**
    * Binds the paid-but-unbound team subscription to the selected organization.
@@ -635,11 +580,15 @@ export function SdkworkTeamSubscriptionSurface() {
   const isUnbound = overview ? isSdkworkTeamSubscriptionUnbound(overview) : false;
   const viewerRoleCopy = teamOrganizationRoleLabelKey(composition?.viewerRole);
   const roleCopy = ROLE_COPY[composition?.viewerRole ?? ""] ?? viewerRoleCopy ?? null;
+  const organizationName = composition?.organizationName?.trim()
+    || composition?.organizationId?.trim()
+    || "";
+  // The page never announces a missing organization up front: the buyer sees
+  // the plans, and the billing organization is resolved when the order starts.
+  const showOrganizationHeader = isUnbound || organizationName.length > 0;
   const organizationTitle = isUnbound
     ? copy("token_plan.team.unbound_title", "尚未绑定组织")
-    : composition?.organizationName?.trim()
-      || composition?.organizationId?.trim()
-      || copy("token_plan.team.no_org", "未选择组织");
+    : organizationName;
 
   return (
     <div
@@ -716,38 +665,21 @@ export function SdkworkTeamSubscriptionSurface() {
               </div>
             </StatusNotice>
           ) : lastError.reason === "organization_scope_required" ? (
-            <>
-              <StatusNotice title={copy("token_plan.team.no_org", "未选择组织")} tone="warning">
-                <span className="text-sm">
-                  {copy(
-                    "token_plan.team.no_org_hint",
-                    "请先切换到团队组织，再购买和管理团队坐席。",
-                  )}
-                </span>
-              </StatusNotice>
-              {/*
-                A scope error is not a dead end. Plans stay purchasable: the
-                purchase step resolves the organization, and an account with none
-                is routed into enterprise certification instead of being told it
-                cannot buy.
-              */}
-              <div className="mt-4 space-y-4">
-                <SdkworkTeamPlanCards
-                  initialSeats={0}
-                  mode="subscribe"
-                  onBuy={startCheckout}
-                  {...(resumePackageId === undefined ? {} : { restorePackageId: resumePackageId })}
-                />
-                {organizationChoices.length === 0 ? (
-                  <p className="text-sm leading-6 text-slate-500 dark:text-slate-400">
-                    {copy(
-                      "token_plan.team.organization_none",
-                      "当前账号不属于任何团队组织，完成企业认证后即可购买。",
-                    )}
-                  </p>
-                ) : null}
-              </div>
-            </>
+            /*
+              A platform-scoped session has no organization to summarize yet.
+              That is not a page-level judgment: the plans stay on screen, and
+              the billing organization is resolved when the buyer starts the
+              order — one organization goes straight to payment, several ask
+              once, and none routes into enterprise certification.
+            */
+            <div className="mt-4 space-y-4">
+              <SdkworkTeamPlanCards
+                initialSeats={0}
+                mode="subscribe"
+                onBuy={startCheckout}
+                {...(resumePackageId === undefined ? {} : { restorePackageId: resumePackageId })}
+              />
+            </div>
           ) : (
             <StatusNotice
               title={copy("token_plan.team.load_failed", "团队订阅加载失败。")}
@@ -784,49 +716,54 @@ export function SdkworkTeamSubscriptionSurface() {
             operates on), and the purchase step asks again — precisely, and only
             when more than one organization actually exists.
           */}
-          <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
-                {copy("token_plan.team.org_label", "所属组织")}
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <Building2 aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
-                <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-slate-950 dark:text-white">
-                  {organizationTitle}
-                </h1>
-                {!isUnbound && roleCopy ? (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-200">
-                    <ShieldCheck aria-hidden="true" className="h-3 w-3" />
-                    {copy(roleCopy.key, roleCopy.fallback)}
-                  </span>
-                ) : null}
-              </div>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500 dark:text-slate-400">
-                {isUnbound
-                  ? copy(
-                    "token_plan.team.unbound_hint",
-                    "团队订阅已购买成功。选择一个组织完成绑定后，即可把坐席分配给团队成员。",
-                  )
-                  : copy(
-                    "token_plan.team.subtitle",
-                    "一个组织、一张账单，坐席分配给团队成员。",
-                  )}
-              </p>
-            </div>
-
-            <Button
-              className="self-start sm:self-auto"
-              disabled={state.isLoading}
-              loading={state.isLoading}
-              onClick={() => void bootstrap().catch(() => undefined)}
-              size="sm"
-              type="button"
-              variant="ghost"
+          {showOrganizationHeader ? (
+            <header
+              className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"
+              data-team-plan-header
             >
-              <RefreshCw aria-hidden="true" className="h-4 w-4" />
-              {copy("token_plan.team.retry", "重试")}
-            </Button>
-          </header>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                  {copy("token_plan.team.org_label", "所属组织")}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <Building2 aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+                  <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-slate-950 dark:text-white">
+                    {organizationTitle}
+                  </h1>
+                  {!isUnbound && roleCopy ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-200">
+                      <ShieldCheck aria-hidden="true" className="h-3 w-3" />
+                      {copy(roleCopy.key, roleCopy.fallback)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  {isUnbound
+                    ? copy(
+                      "token_plan.team.unbound_hint",
+                      "团队订阅已购买成功。选择一个组织完成绑定后，即可把坐席分配给团队成员。",
+                    )
+                    : copy(
+                      "token_plan.team.subtitle",
+                      "一个组织、一张账单，坐席分配给团队成员。",
+                    )}
+                </p>
+              </div>
+
+              <Button
+                className="self-start sm:self-auto"
+                disabled={state.isLoading}
+                loading={state.isLoading}
+                onClick={() => void bootstrap().catch(() => undefined)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <RefreshCw aria-hidden="true" className="h-4 w-4" />
+                {copy("token_plan.team.retry", "重试")}
+              </Button>
+            </header>
+          ) : null}
 
           {overview.hasSubscription && !isUnbound ? (
             <div className="space-y-5">
