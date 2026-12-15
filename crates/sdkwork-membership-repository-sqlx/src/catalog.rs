@@ -43,6 +43,7 @@ pub fn builtin_plans() -> Vec<AppMembershipPlanItem> {
             description: Some("体验核心功能，每日赠送算力积分".to_string()),
             icon: None,
             badge: Some("免费".to_string()),
+            visible_on_storefront: true,
         },
         AppMembershipPlanItem {
             id: 1,
@@ -53,6 +54,7 @@ pub fn builtin_plans() -> Vec<AppMembershipPlanItem> {
             description: Some("适合个人创作者，解锁基础AI能力".to_string()),
             icon: None,
             badge: Some("热门".to_string()),
+            visible_on_storefront: true,
         },
         AppMembershipPlanItem {
             id: 2,
@@ -63,6 +65,7 @@ pub fn builtin_plans() -> Vec<AppMembershipPlanItem> {
             description: Some("适合专业创作者，解锁全部AI模型".to_string()),
             icon: None,
             badge: Some("推荐".to_string()),
+            visible_on_storefront: true,
         },
         AppMembershipPlanItem {
             id: 3,
@@ -73,6 +76,7 @@ pub fn builtin_plans() -> Vec<AppMembershipPlanItem> {
             description: Some("适合团队和重度用户，享受专属通道".to_string()),
             icon: None,
             badge: Some("旗舰".to_string()),
+            visible_on_storefront: true,
         },
         AppMembershipPlanItem {
             id: 4,
@@ -83,6 +87,7 @@ pub fn builtin_plans() -> Vec<AppMembershipPlanItem> {
             description: Some("顶级VIP通道、最大配额与专属特效".to_string()),
             icon: None,
             badge: Some("至尊".to_string()),
+            visible_on_storefront: true,
         },
     ]
 }
@@ -223,6 +228,7 @@ fn builtin_package_item(
         sort_weight,
         recommended,
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        visible_on_storefront: true,
     }
 }
 

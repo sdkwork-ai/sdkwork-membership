@@ -90,6 +90,8 @@ export function createSdkworkSubscriptionCatalogController(
   let state: SdkworkSubscriptionCatalogControllerState = {
     ...createInitialState(service),
     ...options.initialState,
+    planCards: [],
+    tierColumns: [],
   };
 
   function emit(): void {

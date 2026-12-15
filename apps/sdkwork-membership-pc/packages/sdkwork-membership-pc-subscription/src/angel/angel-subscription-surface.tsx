@@ -161,6 +161,9 @@ export function SdkworkAngelSubscriptionSurface({
     return translate("token_plan.angel.buy", "立即购买");
   }
 
+  if (!program.enabled) return null;
+  if (!program.enabled || (catalog !== null && cards.length === 0)) return null;
+
   return (
     <section className="mx-auto w-full max-w-7xl px-6 pb-10" data-angel-subscription-surface>
       <div className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-6 dark:border-amber-500/20 dark:from-amber-500/10 dark:to-zinc-950">

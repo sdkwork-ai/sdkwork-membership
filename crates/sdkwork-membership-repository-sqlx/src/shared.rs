@@ -334,6 +334,7 @@ pub(crate) fn map_membership_package_record(
     plan_name: Option<String>,
     sort_weight: i64,
     recommended: bool,
+    visible_on_storefront: bool,
     tags_json: &str,
     group_external_id: i64,
     _group_name: String,
@@ -394,6 +395,7 @@ pub(crate) fn map_membership_package_record(
         gift_quota_points: gift_quota_points.max(0),
         duration_days: duration_days.max(0),
         plan_name: plan_name.or_else(|| Some(default_plan_name(rank).to_owned())),
+        visible_on_storefront,
         plan_id: plan_storage_id.clone(),
         plan_rank: rank,
         recurrence_cycle,
@@ -620,6 +622,7 @@ pub(crate) fn default_free_plan() -> AppMembershipPlanItem {
         ),
         icon: None,
         badge: Some("Free".to_owned()),
+        visible_on_storefront: true,
     }
 }
 

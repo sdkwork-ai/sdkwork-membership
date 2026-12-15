@@ -51,6 +51,7 @@ struct AppMembershipState {
 #[derive(Debug, Deserialize)]
 struct MembershipCatalogQuery {
     category: Option<String>,
+    status: Option<String>,
     /// Catalog audience filter (`personal` | `team`), default `personal`.
     audience: Option<String>,
     #[serde(default, with = "sdkwork_utils_rust::serde_int64::option")]
@@ -75,6 +76,7 @@ struct MembershipBenefitQuery {
 #[derive(Debug, Deserialize)]
 struct MembershipPackagesQuery {
     category: Option<String>,
+    status: Option<String>,
     /// Catalog audience filter (`personal` | `team`), default `personal`.
     audience: Option<String>,
     #[serde(default, with = "sdkwork_utils_rust::serde_int64::option")]
@@ -263,7 +265,7 @@ fn resolve_program_audience(raw: &str) -> Result<String, ApiProblem> {
     }
 }
 
-fn list_query_with_category(
+fn list_query_with_category_and_status(
     category: Option<String>,
     audience: String,
     page: Option<i64>,
@@ -449,13 +451,13 @@ async fn fetch_plans(
         async {
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let audience = resolve_catalog_audience(query.audience)?;
-            let list_query = list_query_with_category(
-                query.category,
-                audience,
-                query.page,
-                query.page_size,
-                query.cursor,
-            )?;
+    let list_query = list_query_with_category_and_status(
+        query.category,
+        audience,
+        query.page,
+        query.page_size,
+        query.cursor,
+    )?;
             let data = state
                 .store
                 .load_plans(Some(catalog_subject), list_query)
@@ -505,12 +507,13 @@ async fn fetch_package_groups(
         async {
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let audience = resolve_catalog_audience(query.audience)?;
-            let list_query = list_query_with_category(
-                query.category,
+            let mut list_query = list_query_with_category_and_status(
+                query.category.clone(),
                 audience,
                 query.page,
                 query.page_size,
                 query.cursor,
+
             )?;
             let data = state
                 .store
@@ -572,12 +575,13 @@ async fn fetch_package_group_packages(
         async {
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let audience = resolve_catalog_audience(query.audience)?;
-            let list_query = list_query_with_category(
-                query.category,
+            let mut list_query = list_query_with_category_and_status(
+                query.category.clone(),
                 audience,
                 query.page,
                 query.page_size,
                 query.cursor,
+
             )?;
             let data = state
                 .store
@@ -607,12 +611,13 @@ async fn fetch_packages(
         async {
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let audience = resolve_catalog_audience(query.audience)?;
-            let list_query = list_query_with_category(
-                query.category,
+            let mut list_query = list_query_with_category_and_status(
+                query.category.clone(),
                 audience,
                 query.page,
                 query.page_size,
                 query.cursor,
+
             )?;
             let data = state
                 .store

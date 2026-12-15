@@ -312,6 +312,7 @@ pub struct AppMembershipPlanItem {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub badge: Option<String>,
+    pub visible_on_storefront: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -403,6 +404,8 @@ pub struct AppMembershipPackageItem {
     pub sort_weight: i64,
     pub recommended: bool,
     pub tags: Vec<String>,
+    /// Visibility policy for storefront browsing, independent of selling/entitlements.
+    pub visible_on_storefront: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -717,6 +720,7 @@ pub struct AdminMembershipPlanItem {
     /// recurring cycle (`month`/`quarter`/`year`) makes it a subscription plan.
     pub billing_cycles: Vec<String>,
     pub status: String,
+    pub visible_on_storefront: bool,
     pub description: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -885,6 +889,7 @@ pub struct ListAdminMembershipPlansQuery {
     /// renewing package cycle, `one_time` matches plans with at least one
     /// non-renewing cycle. A plan sold both ways matches both filters.
     pub purchase_model: Option<String>,
+    pub visible_on_storefront: Option<bool>,
     pub status: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
@@ -1187,6 +1192,8 @@ pub struct AdminMembershipPlanMutation {
     /// Gifted platform AI quota; non-negative and `0` by default.
     pub gift_quota_points: i64,
     pub status: String,
+    /// `None` preserves the stored storefront visibility on edits.
+    pub visible_on_storefront: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

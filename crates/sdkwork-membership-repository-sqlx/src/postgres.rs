@@ -19,6 +19,7 @@ use crate::purchase_refund::{
     record_fulfillment_snapshot,
 };
 
+use crate::catalog_visibility::VisibilitySchema;
 use crate::read_model::is_missing_postgres_read_model;
 use crate::shared::{
     build_package_group_from_packages, current_timestamp_string, decimal_string,
@@ -94,6 +95,7 @@ SELECT
     p.id AS package_storage_id,
     p.package_group_id AS package_group_storage_id,
     p.plan_id AS plan_storage_id,
+    l.visible_on_storefront,
     p.audience AS package_audience,
     p.price_unit AS package_price_unit,
     CAST(COALESCE(p.seat_min, 1) AS INTEGER) AS seat_min,
@@ -139,6 +141,7 @@ SELECT
     p.id AS package_storage_id,
     p.package_group_id AS package_group_storage_id,
     p.plan_id AS plan_storage_id,
+    l.visible_on_storefront,
     p.audience AS package_audience,
     p.price_unit AS package_price_unit,
     CAST(COALESCE(p.seat_min, 1) AS INTEGER) AS seat_min,
@@ -152,6 +155,8 @@ SELECT
     CAST(COALESCE(g.sort_weight, 0) AS INTEGER) AS group_sort_weight,
     l.plan_no AS plan_no,
     l.name AS plan_name,
+    COALESCE(l.audience, 'personal') AS audience,
+    l.visible_on_storefront,
     CAST(l.rank AS INTEGER) AS rank,
     p.category AS package_category
 FROM membership_package p
@@ -1139,6 +1144,39 @@ async fn list_admin_membership_plans(
     pool: &PgPool,
     query: ListAdminMembershipPlansQuery,
 ) -> AppMembershipResult<SdkWorkPageData<AdminMembershipPlanItem>> {
+    let visibility = VisibilitySchema::for_current_schema(&pool).await.map_err(sql_error)?;
+    let mut visible_filter = String::new();
+    if visibility != VisibilitySchema::Pending {
+        visible_filter.push_str(" AND ($6::boolean IS NULL OR p.visible_on_storefront = $6)");
+    }
+    let total_sql = format!(r#"
+        SELECT COUNT(*)
+        FROM membership_plan p
+        WHERE p.tenant_id = $1
+          AND ($2 IS NULL OR p.category = $2)
+          AND ($3 IS NULL OR p.status = $3)
+          AND ($4 IS NULL OR p.audience = $4)
+          {visible_filter}
+          AND ($5 IS NULL OR EXISTS (
+              SELECT 1
+              FROM membership_package mp
+              JOIN membership_package_group g
+                ON g.id = mp.package_group_id
+               AND g.tenant_id = mp.tenant_id
+              WHERE mp.plan_id = p.id
+                AND mp.tenant_id = p.tenant_id
+                AND mp.status <> 'disabled'
+                AND CASE
+                      WHEN $5 = 'one_time'
+                        THEN COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             IN ('once', 'day', 'week')
+                      ELSE COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
+                             NOT IN ('once', 'day', 'week')
+                    END
+          ))
+        "#);
+    let mut ids_sql = total_sql.replacen("SELECT COUNT(*)", "SELECT p.id", 1);
+    ids_sql.push_str(" ORDER BY p.rank ASC, p.plan_no ASC LIMIT $7 OFFSET $8");
     let params = MembershipListQuery {
         page: query.page,
         page_size: query.page_size,
@@ -1151,33 +1189,7 @@ async fn list_admin_membership_plans(
     let offset = params.offset;
     let tenant_id = tenant_id_text(query.subject.tenant_id);
 
-    let total: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COUNT(*)
-        FROM membership_plan p
-        WHERE p.tenant_id = $1
-          AND ($2 IS NULL OR p.category = $2)
-          AND ($3 IS NULL OR p.status = $3)
-          AND ($4 IS NULL OR p.audience = $4)
-          AND ($5 IS NULL OR EXISTS (
-              SELECT 1
-              FROM membership_package mp
-              JOIN membership_package_group g
-                ON g.id = mp.package_group_id
-               AND g.tenant_id = mp.tenant_id
-              WHERE mp.plan_id = p.id
-                AND mp.tenant_id = p.tenant_id
-                AND mp.status <> 'disabled'
-                AND CASE
-                      WHEN $5 = 'one_time'
-                        THEN COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
-                             IN ('once', 'day', 'week')
-                      ELSE COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
-                             NOT IN ('once', 'day', 'week')
-                    END
-          ))
-        "#,
-    )
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(total_sql.as_str()))
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
@@ -1187,40 +1199,13 @@ async fn list_admin_membership_plans(
     .await
     .map_err(sql_error)?;
 
-    let plan_ids: Vec<String> = sqlx::query_scalar(
-        r#"
-        SELECT p.id
-        FROM membership_plan p
-        WHERE p.tenant_id = $1
-          AND ($2 IS NULL OR p.category = $2)
-          AND ($3 IS NULL OR p.status = $3)
-          AND ($4 IS NULL OR p.audience = $4)
-          AND ($5 IS NULL OR EXISTS (
-              SELECT 1
-              FROM membership_package mp
-              JOIN membership_package_group g
-                ON g.id = mp.package_group_id
-               AND g.tenant_id = mp.tenant_id
-              WHERE mp.plan_id = p.id
-                AND mp.tenant_id = p.tenant_id
-                AND mp.status <> 'disabled'
-                AND CASE
-                      WHEN $5 = 'one_time'
-                        THEN COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
-                             IN ('once', 'day', 'week')
-                      ELSE COALESCE(NULLIF(mp.recurrence_cycle, ''), g.billing_cycle)
-                             NOT IN ('once', 'day', 'week')
-                    END
-          ))
-        ORDER BY p.rank ASC, p.plan_no ASC
-        LIMIT $6 OFFSET $7
-        "#,
-    )
+    let plan_ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(ids_sql.as_str()))
     .bind(&tenant_id)
     .bind(query.category.as_deref())
     .bind(query.status.as_deref())
     .bind(query.audience.as_deref())
     .bind(query.purchase_model.as_deref())
+    .bind(query.visible_on_storefront)
     .bind(page_size)
     .bind(offset)
     .fetch_all(pool)
@@ -1245,6 +1230,7 @@ async fn list_admin_membership_plans(
             p.name,
             CAST(p.rank AS INTEGER) AS rank,
             p.status,
+            p.visible_on_storefront,
             p.category AS category,
             p.audience AS audience,
             CAST(COALESCE(p.gift_quota_amount, 0) AS INTEGER) AS gift_quota_amount,
@@ -1326,7 +1312,7 @@ async fn create_admin_membership_plan(
         INSERT INTO membership_plan
             (id, tenant_id, organization_id, category, audience, plan_no, plan_code, name, rank, gift_quota_amount, description, status, created_at, updated_at)
         VALUES
-            ($1, $2, $3, $4, $10, $5, $5, $6, $7, $11, NULL, $8, $9::timestamptz, $9::timestamptz)
+            ($1, $2, $3, $4, $10, $5, $5, $6, $7, $11, NULL, $8, $12, $9::timestamptz, $9::timestamptz)
         "#,
     )
     .bind(&command.plan_id)
@@ -1339,6 +1325,7 @@ async fn create_admin_membership_plan(
     .bind(&command.input.status)
     .bind(&command.requested_at)
     .bind(&command.input.audience)
+    .bind(command.input.visible_on_storefront.unwrap_or(true))
     .bind(command.input.gift_quota_points)
     .execute(pool)
     .await
@@ -1468,6 +1455,7 @@ async fn update_admin_membership_plan(
             rank = $3,
             gift_quota_amount = $11,
             status = $4,
+            visible_on_storefront = COALESCE($12, visible_on_storefront),
             category = $5,
             audience = $9,
             updated_at = $6::timestamptz
@@ -1487,6 +1475,7 @@ async fn update_admin_membership_plan(
     .bind(&command.input.audience)
     .bind(&organization_id)
     .bind(command.input.gift_quota_points)
+    .bind(command.input.visible_on_storefront)
     .execute(pool)
     .await
     .map_err(|error| store_error("failed to update membership plan", error))?;
@@ -3293,6 +3282,7 @@ fn admin_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<AdminMembershipP
                 billing_cycles: canonical_billing_cycles_cell(row, "billing_cycles"),
                 description: optional_string_cell(row, "description"),
                 status: string_cell(row, "status"),
+                visible_on_storefront: row.try_get("visible_on_storefront").unwrap_or(true),
                 created_at: string_cell(row, "created_at"),
                 updated_at: string_cell(row, "updated_at"),
             });
@@ -3617,7 +3607,6 @@ async fn load_benefits_page(
     let (tenant_id, organization_id) = subject
         .map(|s| (s.tenant_id, s.organization_id))
         .unwrap_or((DEFAULT_CATALOG_TENANT_ID, DEFAULT_CATALOG_ORGANIZATION_ID));
-
     let total: i64 = sqlx::query_scalar(
         r#"
         SELECT COUNT(*)
@@ -3718,42 +3707,33 @@ async fn load_plans_page(
     let page_size = params.page_size;
     let offset = params.offset;
 
-    let total: i64 = sqlx::query_scalar(
-        r#"
+    let visibility = VisibilitySchema::for_current_schema(pool).await.map_err(sql_error)?;
+    let mut total_sql = r#"
         SELECT COUNT(*)
         FROM membership_plan p
-        WHERE (p.tenant_id = CAST($1 AS TEXT))
+        WHERE p.tenant_id = CAST($1 AS TEXT)
           AND (p.organization_id = CAST($2 AS TEXT) OR p.organization_id = '0')
           AND p.status = 'active'
           AND ($3 IS NULL OR p.category = $3)
           AND ($4 IS NULL OR p.audience = $4)
-        "#,
-    )
-    .bind(tenant_id)
-    .bind(organization_id)
-    .bind(query.category.as_deref())
-    .bind(query.audience.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(sql_error)?;
+        "#.to_owned();
+    if visibility != VisibilitySchema::Pending {
+        total_sql.push_str(" AND p.visible_on_storefront");
+    }
+    let mut total_query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(total_sql.as_str()))
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(query.category.as_deref())
+        .bind(query.audience.as_deref());
+    let total = total_query.fetch_one(pool).await.map_err(sql_error)?;
+    let ids_sql = format!("{total_sql} ORDER BY p.rank ASC, p.plan_no ASC LIMIT $5 OFFSET $6");
+    let mut ids_query = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(ids_sql.as_str()))
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(query.category.as_deref())
+        .bind(query.audience.as_deref());
 
-    let plan_ids: Vec<String> = sqlx::query_scalar(
-        r#"
-        SELECT p.id
-        FROM membership_plan p
-        WHERE (p.tenant_id = CAST($1 AS TEXT))
-          AND (p.organization_id = CAST($2 AS TEXT) OR p.organization_id = '0')
-          AND p.status = 'active'
-          AND ($3 IS NULL OR p.category = $3)
-          AND ($4 IS NULL OR p.audience = $4)
-        ORDER BY p.rank ASC, p.plan_no ASC
-        LIMIT $5 OFFSET $6
-        "#,
-    )
-    .bind(tenant_id)
-    .bind(organization_id)
-    .bind(query.category.as_deref())
-    .bind(query.audience.as_deref())
+    let plan_ids: Vec<String> = ids_query
     .bind(page_size)
     .bind(offset)
     .fetch_all(pool)
@@ -3777,6 +3757,7 @@ async fn load_plans_page(
             p.plan_no AS plan_no,
             p.name,
             CAST(p.rank AS INTEGER) AS rank,
+            p.status,
             p.description,
             p.category AS category,
             p.audience AS audience,
@@ -3859,6 +3840,7 @@ fn stored_plans_from_rows(rows: &[sqlx::postgres::PgRow]) -> Vec<StoredMembershi
                     description: optional_string_cell(row, "description"),
                     icon: None,
                     badge: Some(plan_badge(&plan_no).to_owned()),
+                    visible_on_storefront: row.try_get("visible_on_storefront").unwrap_or(true),
                 },
                 benefits: Vec::new(),
                 qualifications: Vec::new(),
@@ -3982,7 +3964,11 @@ async fn load_package_rows(
     let offset = params.offset as usize;
     let limit = (page_size + 1) as i64;
 
+    let visibility = VisibilitySchema::for_current_schema(pool).await.map_err(sql_error)?;
     let mut sql = String::from(LOAD_MEMBERSHIP_PACKAGES_BASE);
+    if visibility != VisibilitySchema::Pending {
+        sql.push_str("  AND l.status = 'active' AND l.visible_on_storefront\n");
+    }
     let mut next_param = 3;
     // Catalog audience filter (`personal` | `team`). `None` keeps the admin /
     // legacy behaviour of returning every audience.
@@ -4040,30 +4026,25 @@ async fn load_package_by_id(
     package_id: i64,
     audience: &str,
 ) -> AppMembershipResult<Option<AppMembershipPackageItem>> {
-    let row = sqlx::query(LOAD_MEMBERSHIP_PACKAGE_BY_ID)
+    let visibility = VisibilitySchema::for_current_schema(pool).await.map_err(sql_error)?;
+    let mut sql = String::from(LOAD_MEMBERSHIP_PACKAGE_BY_ID);
+    sql.push_str("  AND (COALESCE(l.audience, 'personal') = $6)");
+    if visibility != VisibilitySchema::Pending {
+        sql.push_str("  AND (l.status = 'active' AND l.visible_on_storefront OR l.id IS NULL)\n");
+    }
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(tenant_id)
         .bind(organization_id)
         .bind(package_id)
         .bind(DEFAULT_CATALOG_TENANT_ID)
         .bind(DEFAULT_CATALOG_ORGANIZATION_ID)
+        .bind(audience)
         .fetch_optional(pool)
         .await
         .map_err(sql_error)?;
     let Some(package) = row.as_ref().and_then(map_package) else {
         return Ok(None);
     };
-    // Package detail inherits the audience filter from the package row so a
-    // team package id is only served to the team catalog (and vice versa).
-    let package_audience: Option<String> =
-        sqlx::query_scalar("SELECT audience FROM membership_package WHERE id = $1")
-            .bind(&package.storage_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(sql_error)?;
-    let package_audience = package_audience.unwrap_or_else(|| "personal".to_owned());
-    if package_audience != audience {
-        return Ok(None);
-    }
     Ok(Some(package.item))
 }
 
@@ -4091,6 +4072,7 @@ fn map_package(row: &sqlx::postgres::PgRow) -> Option<ParsedMembershipPackage> {
         optional_string_cell(row, "plan_name"),
         integer_cell(row, "sort_weight"),
         integer_cell(row, "recommended") != 0,
+        row.try_get::<bool, _>("visible_on_storefront").unwrap_or(true),
         &string_cell(row, "tags_json"),
         integer_cell(row, "group_external_id"),
         string_cell(row, "group_name"),
@@ -4121,17 +4103,20 @@ async fn load_package_groups_page(
     recommended_only: bool,
     query: MembershipListQuery,
 ) -> AppMembershipResult<SdkWorkPageData<AppMembershipPackageGroupItem>> {
-    let params = query.offset_params();
-    let page_size = params.page_size;
-    let offset = params.offset;
-
-    let total: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COUNT(*)
+    let visibility = VisibilitySchema::for_current_schema(pool).await.map_err(sql_error)?;
+    let plan_visible = visibility != VisibilitySchema::Pending;
+    let program_filter = if matches!(visibility, VisibilitySchema::Program | VisibilitySchema::ProgramAndAdmin) {
+        " AND COALESCE((SELECT pv.visible FROM membership_catalog_visibility pv WHERE pv.tenant_id = g.tenant_id AND pv.organization_id = '0' AND pv.audience = g.audience), true)"
+    } else { "" };
+    let plan_filter = if matches!(visibility, VisibilitySchema::Enabled | VisibilitySchema::ProgramAndAdmin) {
+        "AND COALESCE(l.status, 'active') = 'active' AND COALESCE(l.visible_on_storefront, true)"
+    } else { "" };
+    let total_sql = format!(r#"
+        SELECT COUNT(g.id)
         FROM membership_package_group g
         WHERE (g.tenant_id = CAST($1 AS TEXT))
           AND (g.organization_id = CAST($2 AS TEXT) OR g.organization_id = '0')
-          AND g.status = 'active'
+          AND g.status = 'active'{program_filter}
           AND ($5 IS NULL OR g.category = $5)
           AND ($6 IS NULL OR g.audience = $6)
           AND EXISTS (
@@ -4141,23 +4126,13 @@ async fn load_package_groups_page(
             WHERE p.package_group_id = g.id
               AND (p.tenant_id = CAST($1 AS TEXT))
               AND (p.organization_id = CAST($2 AS TEXT) OR p.organization_id = '0')
+              AND p.status = 'active'
+              AND {plan_filter}
               AND ($3 = false OR p.recommended != 0)
               AND ($4::bigint IS NULL OR l.rank = $4)
           )
-        "#,
-    )
-    .bind(tenant_id)
-    .bind(organization_id)
-    .bind(recommended_only)
-    .bind(plan_id)
-    .bind(query.category.as_deref())
-    .bind(query.audience.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(sql_error)?;
-
-    let group_rows = sqlx::query(
-        r#"
+        "#);
+    let group_sql = format!(r#"
         SELECT
             CAST(g.external_id AS INTEGER) AS external_id,
             g.name,
@@ -4174,19 +4149,41 @@ async fn load_package_groups_page(
           AND ($7 IS NULL OR g.category = $7)
           AND ($8 IS NULL OR g.audience = $8)
           AND EXISTS (
-            SELECT 1
-            FROM membership_package p
+            SELECT 1 FROM membership_package p
             LEFT JOIN membership_plan l ON l.id = p.plan_id
             WHERE p.package_group_id = g.id
               AND (p.tenant_id = CAST($1 AS TEXT))
               AND (p.organization_id = CAST($2 AS TEXT) OR p.organization_id = '0')
+              AND p.status = 'active'
+              AND {plan_filter}
               AND ($5 = false OR p.recommended != 0)
               AND ($6::bigint IS NULL OR l.rank = $6)
           )
+          AND ($3 = false OR g.id IS NOT NULL)
+          AND ($4::bigint IS NULL OR g.id IS NOT NULL)
         ORDER BY g.sort_weight ASC, g.external_id ASC
         LIMIT $3 OFFSET $4
-        "#,
-    )
+        "#);
+    let params = query.offset_params();
+    let page_size = params.page_size;
+    let offset = params.offset;
+
+    let visibility_guard = if visibility == VisibilitySchema::Program { " AND ($10 OR COALESCE(l.visible_on_storefront, true))" } else { "" };
+    let total_sql = total_sql.replace("{plan_filter}", &(plan_filter.to_owned() + visibility_guard));
+    let group_sql = group_sql.replace("{plan_filter}", &(plan_filter.to_owned() + visibility_guard));
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(total_sql.as_str()))
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(recommended_only)
+    .bind(plan_id)
+    .bind(query.category.as_deref())
+    .bind(query.audience.as_deref())
+    .bind(plan_visible)
+    .fetch_one(pool)
+    .await
+    .map_err(sql_error)?;
+
+    let group_rows = sqlx::query(sqlx::AssertSqlSafe(group_sql.as_str()))
     .bind(tenant_id)
     .bind(organization_id)
     .bind(page_size)
@@ -4195,6 +4192,7 @@ async fn load_package_groups_page(
     .bind(plan_id)
     .bind(query.category.as_deref())
     .bind(query.audience.as_deref())
+    .bind(plan_visible)
     .fetch_all(pool)
     .await
     .map_err(sql_error)?;
@@ -4376,6 +4374,7 @@ struct MembershipProgramTierRow {
     plan_code: String,
     name: String,
     rank: i64,
+    visible_on_storefront: bool,
     max_members: i64,
     member_count: i64,
 }
@@ -4394,13 +4393,19 @@ async fn load_membership_program_tiers<'e, E>(
 where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
-    let rows = sqlx::query(
-        r#"
+    let visibility = VisibilitySchema::Pending;
+    let visible_only = if visibility != VisibilitySchema::Pending && exclude_user_id.is_none() {
+        " AND p.visible_on_storefront AND EXISTS (SELECT 1 FROM membership_package pkg WHERE pkg.plan_id = p.id AND pkg.status = 'active')"
+    } else {
+        ""
+    };
+    let sql = format!(r#"
         SELECT
             p.id,
             COALESCE(p.plan_no, '') AS plan_code,
             p.name,
             CAST(p.rank AS INTEGER) AS rank,
+            {plan_visibility}
             CAST(COALESCE(p.max_members, 0) AS INTEGER) AS max_members,
             (
                 SELECT COUNT(DISTINCT ms.subject_id)
@@ -4416,9 +4421,10 @@ where
           AND p.audience = $3
           AND p.deleted_at IS NULL
           AND p.status = 'active'
+          {visible_only}
         ORDER BY p.rank ASC, p.id ASC
-        "#,
-    )
+        "#, plan_visibility = if visibility != VisibilitySchema::Pending { "p.visible_on_storefront" } else { "true" });
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
     .bind(tenant_id)
     .bind(exclude_user_id)
     .bind(audience)
@@ -4432,6 +4438,7 @@ where
             plan_code: string_cell(row, "plan_code"),
             name: string_cell(row, "name"),
             rank: integer_cell(row, "rank"),
+            visible_on_storefront: row.try_get("visible_on_storefront").unwrap_or(true),
             max_members: integer_cell(row, "max_members").max(0),
             member_count: integer_cell(row, "member_count").max(0),
         })
@@ -4453,6 +4460,7 @@ fn build_app_membership_program_item(
                 max_members: tier.max_members,
                 member_count: tier.member_count,
                 purchasable: settings.enabled
+                    && tier.visible_on_storefront
                     && (tier.max_members == 0 || tier.member_count < tier.max_members),
             })
             .collect(),

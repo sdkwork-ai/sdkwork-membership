@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
+import { EmptyState, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
 import { hasSdkworkMembershipSession } from "@sdkwork/membership-service";
 import { SubscriptionCatalogHero } from "../components/subscription-catalog-hero";
 import { SubscriptionCatalogPlanGrid } from "../components/subscription-catalog-plan-grid";
@@ -478,7 +478,7 @@ export function SdkworkSubscriptionCatalogPage({
         </div>
       ) : null}
 
-      {!isTeamAudience && !isAngelAudience && !isBoardAudience && state.isBootstrapped && state.catalog !== null ? (
+      {!isTeamAudience && !isAngelAudience && !isBoardAudience && state.isBootstrapped && state.catalog !== null && state.catalog.plans.length > 0 ? (
         <>
           <SubscriptionCatalogHero
             billingCycleIndex={state.billingCycleIndex}
@@ -504,7 +504,7 @@ export function SdkworkSubscriptionCatalogPage({
             <span className="text-xs text-slate-400 dark:text-slate-500">{copy.catalog.categoryLabel}</span>
           </div>
 
-          <SubscriptionCatalogTierCompare
+          {state.planCards.length === 0 ? <EmptyState description={copy.catalog.noPlans} /> : state.tierColumns.length > 0 ? <SubscriptionCatalogTierCompare
             billingCycleIndex={state.billingCycleIndex}
             billingCycles={state.billingCycles}
             comingSoonLabel={t("coming_soon", "敬请期待")}
@@ -538,7 +538,7 @@ export function SdkworkSubscriptionCatalogPage({
             superPlanLabel={t("super_plan", "超级会员")}
             tierColumns={state.tierColumns}
             basicPlanLabel={t("basic_plan", "基础会员")}
-          />
+          /> : null}
 
           <PointsPurchaseModal
             currentPoints={currentPoints}

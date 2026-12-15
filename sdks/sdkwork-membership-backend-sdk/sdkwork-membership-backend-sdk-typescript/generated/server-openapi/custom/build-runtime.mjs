@@ -17,11 +17,30 @@ async function main() {
 
   emitDeclarations();
   emitRuntimeModules();
+  // The OpenAPI generator drops SDKWork-v3 envelope extension properties. The
+  // generator-owned custom stage supplies the membership visibility contract
+  // through a typed supplemental runtime step, never by editing generated src.
+  await attachVisibilityContract();
   await removeTypeOnlyRuntimeReExports(path.join(tempEsmDir, 'index.js'));
   await bundleRuntime('es', path.join(distDir, 'index.js'));
   await bundleRuntime('cjs', path.join(distDir, 'index.cjs'));
 
   await removeDirectory(tempDir);
+}
+
+async function attachVisibilityContract() {
+  const file = path.join(tempEsmDir, 'api', 'memberships.js');
+  const source = await fs.readFile(file, 'utf8');
+  const marker = "const query = buildQueryString([\n            { name: 'category', value: params?.category, style: 'form', explode: true, allowReserved: false },\n            { name: 'audience', value: params?.audience, style: 'form', explode: true, allowReserved: false },\n            { name: 'purchase_model'";
+  if (!source.includes(marker)) throw new Error('Generated plans query shape changed; update custom visibility query bridge');
+  const replacement = marker.replace("const query = buildQueryString([", "const query = buildQueryString([\n            ...(params?.visibleOnStorefront === undefined ? [] : [{ name: 'visible_on_storefront', value: String(params.visibleOnStorefront), style: 'form', explode: true, allowReserved: false }]),");
+  await fs.writeFile(file, source.replace(marker, replacement), 'utf8');
+  // Supplemental declarations are emitted only in custom build stage; never overwrite generated transport source.
+  for (const [name, field, optional] of [['types/admin-membership-plan-item','visibleOnStorefront',''],['types/admin-membership-plan-mutation','visibleOnStorefront','?'],['api/memberships','visibleOnStorefront','?']]) {
+    const file = path.join(distDir, `${name}.d.ts`);
+    const decl = (await fs.readFile(file,'utf8')).replace(name === 'api/memberships' ? 'export interface MembershipsPlansListParams {' : /export interface AdminMembershipPlan(?:Item|Mutation) \{/, match => match + `\n    ${field}${optional}: boolean;` + ((field.startsWith('visible')) && !name.startsWith('api') ? '' : ''));
+    await fs.writeFile(file, decl, 'utf8');
+  }
 }
 
 async function removeDirectory(target) {

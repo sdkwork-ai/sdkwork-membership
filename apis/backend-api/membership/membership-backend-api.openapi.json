@@ -79,6 +79,16 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Storefront visibility filter.",
+            "x-sdkwork-query-name": "visible_on_storefront"
           }
         ],
         "responses": {
@@ -165,7 +175,10 @@
         "x-sdkwork-resource": "memberships.plans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-server-request-id": true
+        "x-sdkwork-server-request-id": true,
+        "x-sdkwork-query-name-overrides": {
+          "visibleOnStorefront": "visible_on_storefront"
+        }
       },
       "post": {
         "tags": [
@@ -536,6 +549,15 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -1009,6 +1031,15 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -3580,6 +3611,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "visibleOnStorefront": {
+            "type": "boolean",
+            "default": true,
+            "readOnly": true,
+            "description": "Whether this plan may appear in the storefront. Does not grant, revoke, or restore entitlements, or alter selling status."
           }
         }
       },
@@ -3894,6 +3931,10 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
             "description": "Gifted platform AI quota; non-negative, `0` means no gift."
+          },
+          "visibleOnStorefront": {
+            "type": "boolean",
+            "description": "Storefront visibility for the plan. Omitted on update preserves the current value; new plans default to true. Independent of lifecycle status, package availability, and existing entitlements."
           }
         }
       },
@@ -4822,33 +4863,6 @@
                 "properties": {
                   "item": {
                     "$ref": "#/components/schemas/AdminTeamSeatItem"
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "AdminTeamSubscriptionResponse": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/SdkWorkApiResponse"
-          },
-          {
-            "type": "object",
-            "required": [
-              "data"
-            ],
-            "properties": {
-              "data": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "item"
-                ],
-                "properties": {
-                  "item": {
-                    "$ref": "#/components/schemas/AdminTeamSubscriptionItem"
                   }
                 }
               }

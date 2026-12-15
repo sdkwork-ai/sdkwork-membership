@@ -123,6 +123,9 @@ export function SdkworkBoardSubscriptionSurface({
     return translate("token_plan.board.buy", "立即加入");
   }
 
+  if (!program.enabled) return null;
+  if (!program.enabled || (catalog !== null && cards.length === 0)) return null;
+
   return (
     <section className="mx-auto w-full max-w-7xl px-6 pb-10" data-board-subscription-surface>
       <div className="rounded-3xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_32%,transparent)] bg-gradient-to-br from-[color-mix(in_srgb,var(--sdk-color-brand-primary)_10%,var(--sdk-color-surface-panel))] to-[var(--sdk-color-surface-panel)] p-6">

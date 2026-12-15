@@ -61,6 +61,7 @@ struct AdminMembershipState {
 #[derive(Debug, Deserialize)]
 struct AdminMembershipStatusQuery {
     category: Option<String>,
+    visible_on_storefront: Option<bool>,
     audience: Option<String>,
     /// Purchase-model filter (`subscription` | `one_time`); plans sold both ways
     /// match both values.
@@ -144,6 +145,7 @@ struct AdminMembershipPlanMutationRequest {
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
     gift_quota: Option<i64>,
     status: Option<String>,
+    visible_on_storefront: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -410,6 +412,7 @@ async fn list_plans(
                     purchase_model: normalize_optional_purchase_model_filter(
                         params.purchase_model,
                     )?,
+                    visible_on_storefront: params.visible_on_storefront,
                     status: normalize_optional_status_filter(params.status)?,
                     page: params.page,
                     page_size: params.page_size,
@@ -1482,6 +1485,9 @@ where
 fn normalize_plan_mutation(
     request: AdminMembershipPlanMutationRequest,
 ) -> Result<AdminMembershipPlanMutation, ApiProblem> {
+    if request.visible_on_storefront.is_some() && request.status.is_none() {
+        return Err(ApiProblem::bad_request("status is required when changing storefront visibility"));
+    }
     let code = normalize_code(request.code.as_deref(), "membership plan code")?;
     let benefits = normalize_plan_benefits(request.benefits)?;
     let qualifications = normalize_plan_qualifications(request.qualifications)?;
@@ -1510,6 +1516,7 @@ fn normalize_plan_mutation(
         qualifications,
         gift_quota_points: gift_quota,
         status: normalize_status(request.status.as_deref())?,
+        visible_on_storefront: request.visible_on_storefront,
         code,
     })
 }

@@ -152,29 +152,20 @@ export function createSdkworkSubscriptionCatalogService(
       // to anonymous visitors browsing the token-plan page.
       // The member summary requires authentication and is skipped for
       // anonymous visitors.
-      const fetches: Promise<unknown>[] = [
-        membershipAppService.memberships.packageGroups.list(CATALOG_LIST_QUERY)
-          .catch(() => ({ code: 0, data: { items: [], pageInfo: { mode: "offset", page: 1, pageSize: 200, total: 0 } }, traceId: "" })),
-        membershipAppService.memberships.plans.list(CATALOG_LIST_QUERY)
-          .catch(() => ({ code: 0, data: { items: [], pageInfo: { mode: "offset", page: 1, pageSize: 200, total: 0 } }, traceId: "" })),
+      const [plansPayload, rawGroupsPayload, memberSummary, benefits] = await Promise.all([
+        membershipAppService.memberships.plans.list(CATALOG_LIST_QUERY),
+        membershipAppService.memberships.packageGroups.list(CATALOG_LIST_QUERY),
         isLoggedIn ? fetchMemberSummary(membershipAppService) : Promise.resolve(null),
         fetchBenefitsByRank(membershipAppService),
-      ];
-
-      const [packageGroupsPayload, plansPayload, memberSummary, benefitsByRank] = await Promise.all(fetches) as [
-        unknown,
-        unknown,
-        SdkworkSubscriptionCatalogMemberSummaryModel | null,
-        Readonly<Record<number, readonly RemoteMembershipCatalogBenefit[]>>,
-      ];
-
-      const packageGroups = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackageGroup>(packageGroupsPayload);
+      ]);
       const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
-      const billingCycles = packageGroups.length > 0
-        ? mapPackageGroupsToBillingCycles(packageGroups)
-        : createSdkworkSubscriptionCatalogBillingCycles(translate);
+      const allowed = new Set(plans.map(plan => toSdkworkMembershipNumber(plan.rank ?? plan.id)));
+      const packageGroups = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackageGroup>(rawGroupsPayload).map(group => ({
+        ...group, packages: (group.packages ?? []).filter(pkg => allowed.has(toSdkworkMembershipNumber(pkg.planRank ?? pkg.planId ?? pkg.id))),
+      })).filter(group => (group.packages?.length ?? 0) > 0);
+      const benefitsByRank = Object.fromEntries(Object.entries(benefits).filter(([key]) => allowed.has(Number(key))));
+      const billingCycles = packageGroups.length ? mapPackageGroupsToBillingCycles(packageGroups) : [];
       const comparisonCategories = buildComparisonCategories(benefitsByRank);
-
       return {
         benefitsByRank,
         billingCycles,
@@ -212,30 +203,16 @@ export function createSdkworkSubscriptionCatalogService(
     },
 
     getFallbackViewModel(billingCycleIndex = 0) {
-      const planCards = createSdkworkSubscriptionCatalogPlanCards(translate);
-      const tierColumns: SdkworkSubscriptionCatalogTierColumnModel[] = planCards
-        .filter((plan) => !plan.disabled && plan.id !== "super")
-        .slice(0, 3)
-        .map((plan) => ({
-          buttonDisabled: false,
-          buttonText: plan.buttonText,
-          membershipTierKey: plan.membershipTierKey,
-          name: plan.name,
-          packageId: plan.id,
-          packageNumericId: Number(plan.id) || 0,
-          packagePeriodLabel: plan.packagePeriodLabel,
-          priceLabel: plan.priceLabel,
-          originalPriceLabel: plan.originalPriceLabel || undefined,
-        }));
-
+      const planCards: SdkworkSubscriptionCatalogPlanCardModel[] = [];
+      const tierColumns: SdkworkSubscriptionCatalogTierColumnModel[] = [];
       return {
         billingCycleIndex,
-        billingCycles: createSdkworkSubscriptionCatalogBillingCycles(translate),
-        comparisonCategories: createSdkworkSubscriptionCatalogComparisonCategories(),
+        billingCycles: [],
+        comparisonCategories: [],
         memberSummary: null,
-        planCards,
+        planCards: [],
         selectedPackageGroupId: null,
-        tierColumns,
+        tierColumns: [],
       };
     },
 
@@ -264,7 +241,12 @@ export function createSdkworkSubscriptionCatalogService(
           );
           if (status?.active) {
             const packages = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackage>(packagesPayload);
-            const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
+            const allowedRanks = new Set(unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload)
+        .map((plan) => toSdkworkMembershipNumber(plan.rank ?? plan.id)));
+      for (const group of packageGroups) {
+        group.packages = group.packages?.filter((pkg) => allowedRanks.has(resolvePlanRankFromPackage(pkg, unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload))));
+      }
+      const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
             const selected = packages.find((pkg) => toSdkworkMembershipNumber(pkg.id) === input.packageId);
             if (!selected) {
               // The purchase is outside the personal token-plan catalog (an
