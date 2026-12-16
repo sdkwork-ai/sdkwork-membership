@@ -1099,6 +1099,8 @@ async fn list_team_subscriptions(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
+            let organization_id =
+                resolve_admin_organization_filter(&subject, params.organization_id.as_deref())?;
             let items = state
                 .store
                 .list_admin_team_subscriptions(ListAdminTeamSubscriptionsQuery {
@@ -1110,7 +1112,7 @@ async fn list_team_subscriptions(
                     )?,
                     status: normalize_optional_team_subscription_status_filter(params.status)?,
                     plan_id: normalize_optional_text(params.plan_id),
-                    organization_id: normalize_optional_text(params.organization_id),
+                    organization_id,
                     page: normalize_list_page(params.page)?,
                     page_size: normalize_list_page_size(params.page_size)?,
                     cursor: normalize_optional_text(params.cursor),
@@ -1143,7 +1145,7 @@ async fn grant_team_subscription(
             let request =
                 parse_body::<AdminTeamSubscriptionGrantRequest>(&body, "team subscription grant")?;
             let organization_id =
-                require_admin_organization_id(request.organization_id.as_deref())?;
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
             let package_id = request
                 .package_id
                 .filter(|value| *value > 0)
@@ -1222,7 +1224,8 @@ async fn list_team_seats(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let organization_id = require_admin_organization_id(params.organization_id.as_deref())?;
+            let organization_id =
+                resolve_admin_organization_target(&subject, params.organization_id.as_deref())?;
             let items = state
                 .store
                 .list_admin_team_seats(ListAdminTeamSeatsQuery {
@@ -1256,7 +1259,7 @@ async fn assign_team_seat(
             let subject = admin_membership_subject_from_context(&ctx)?;
             let request = parse_body::<AdminTeamSeatAssignRequest>(&body, "membership team seat")?;
             let organization_id =
-                require_admin_organization_id(request.organization_id.as_deref())?;
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
             let user_id = normalize_path_id(
                 request.user_id.as_deref().unwrap_or_default(),
                 "membership team seat user id",
@@ -1288,7 +1291,8 @@ async fn release_team_seat(
         &ctx,
         async {
             let subject = admin_membership_subject_from_context(&ctx)?;
-            let organization_id = require_admin_organization_id(params.organization_id.as_deref())?;
+            let organization_id =
+                resolve_admin_organization_target(&subject, params.organization_id.as_deref())?;
             let user_id = normalize_path_id(&user_id, "membership team seat user id")?;
             state
                 .store
@@ -1319,7 +1323,7 @@ async fn update_team_seat_policy(
             let request =
                 parse_body::<AdminTeamSeatPolicyRequest>(&body, "membership team seat policy")?;
             let organization_id =
-                require_admin_organization_id(request.organization_id.as_deref())?;
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
             let seat_policy = normalize_seat_policy(request.seat_policy.as_deref())?;
             let item = state
                 .store
@@ -1353,7 +1357,7 @@ async fn reconcile_team_seats(
                 "membership team seat reconcile",
             )?;
             let organization_id =
-                require_admin_organization_id(request.organization_id.as_deref())?;
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
             let outcome = state
                 .store
                 .reconcile_admin_team_seats(AdminReconcileTeamSeatsCommand {
@@ -1384,7 +1388,7 @@ async fn allocate_team_seats(
                 "membership team seat allocate",
             )?;
             let organization_id =
-                require_admin_organization_id(request.organization_id.as_deref())?;
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
             let granted = state
                 .store
                 .allocate_admin_team_seats(AdminAllocateTeamSeatsCommand {
@@ -1409,6 +1413,55 @@ fn require_admin_organization_id(value: Option<&str>) -> Result<String, ApiProbl
         ));
     }
     Ok(organization_id.to_owned())
+}
+
+/// Resolves the target organization for an organization team-seat operation.
+///
+/// An `ORGANIZATION` login is pinned to its own organization: omitting the
+/// target uses the caller's organization and naming another organization is a
+/// scope mismatch, never a cross-organization write. A tenant-level (`0`)
+/// login must still name an explicit target because these are the tenant/ops
+/// organization seat operations (`API_SPEC` §10.4).
+fn resolve_admin_organization_target(
+    subject: &AdminMembershipSubject,
+    requested: Option<&str>,
+) -> Result<String, ApiProblem> {
+    if subject.organization_id > 0 {
+        let own = subject.organization_id.to_string();
+        if let Some(target) = requested.map(str::trim).filter(|value| !value.is_empty()) {
+            if target != own {
+                return Err(ApiProblem::forbidden(
+                    "organizationId does not match the authenticated organization scope",
+                ));
+            }
+        }
+        return Ok(own);
+    }
+    require_admin_organization_id(requested)
+}
+
+/// Optional list filter for the team subscription read model. An
+/// `ORGANIZATION` login always reads only its own organization; a tenant-level
+/// login keeps the explicit tenant/ops target filter.
+fn resolve_admin_organization_filter(
+    subject: &AdminMembershipSubject,
+    requested: Option<&str>,
+) -> Result<Option<String>, ApiProblem> {
+    if subject.organization_id > 0 {
+        let own = subject.organization_id.to_string();
+        if let Some(target) = requested.map(str::trim).filter(|value| !value.is_empty()) {
+            if target != own {
+                return Err(ApiProblem::forbidden(
+                    "organizationId does not match the authenticated organization scope",
+                ));
+            }
+        }
+        return Ok(Some(own));
+    }
+    Ok(requested
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned))
 }
 
 fn normalize_seat_policy(value: Option<&str>) -> Result<String, ApiProblem> {
@@ -2268,6 +2321,59 @@ mod tests {
                 "{rejected:?} must be rejected",
             );
         }
+    }
+
+    /// An ORGANIZATION login is pinned to its own organization for team
+    /// subscription reads and team seat operations. A tenant-level login keeps
+    /// the explicit target semantics of the tenant/ops surface.
+    #[test]
+    fn organization_login_cannot_read_or_write_another_organizations_team_seats() {
+        let organization_session = AdminMembershipSubject {
+            tenant_id: 100001,
+            organization_id: 17,
+            operator_id: 9001,
+            operator_type: DEFAULT_OPERATOR_TYPE,
+        };
+        assert_eq!(
+            "17",
+            resolve_admin_organization_target(&organization_session, None)
+                .expect("omitted target resolves to the session organization")
+        );
+        assert_eq!(
+            "17",
+            resolve_admin_organization_target(&organization_session, Some("17"))
+                .expect("matching target")
+        );
+        assert!(resolve_admin_organization_target(&organization_session, Some("18")).is_err());
+        assert_eq!(
+            Some("17".to_owned()),
+            resolve_admin_organization_filter(&organization_session, None)
+                .expect("organization list filter is pinned")
+        );
+        assert_eq!(
+            Some("17".to_owned()),
+            resolve_admin_organization_filter(&organization_session, Some("17"))
+                .expect("matching list filter")
+        );
+        assert!(resolve_admin_organization_filter(&organization_session, Some("18")).is_err());
+
+        let tenant_session = AdminMembershipSubject {
+            tenant_id: 100001,
+            organization_id: 0,
+            operator_id: 9001,
+            operator_type: DEFAULT_OPERATOR_TYPE,
+        };
+        assert_eq!(
+            "18",
+            resolve_admin_organization_target(&tenant_session, Some(" 18 "))
+                .expect("tenant ops must name an explicit target")
+        );
+        assert!(resolve_admin_organization_target(&tenant_session, None).is_err());
+        assert_eq!(
+            None,
+            resolve_admin_organization_filter(&tenant_session, None)
+                .expect("tenant ops may omit the list filter")
+        );
     }
 
     #[test]
