@@ -79,6 +79,16 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Storefront visibility filter.",
+            "x-sdkwork-query-name": "visible_on_storefront"
           }
         ],
         "responses": {
@@ -165,7 +175,10 @@
         "x-sdkwork-resource": "memberships.plans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-server-request-id": true
+        "x-sdkwork-server-request-id": true,
+        "x-sdkwork-query-name-overrides": {
+          "visibleOnStorefront": "visible_on_storefront"
+        }
       },
       "post": {
         "tags": [
@@ -536,6 +549,15 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -1009,6 +1031,15 @@
               "maximum": 200,
               "default": 20
             }
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -2171,7 +2202,7 @@
           "memberships"
         ],
         "summary": "Open or extend an organization (team) seat subscription.",
-        "description": "Operator provisioning path used for customer trials: grants a sellable team token plan to an organization with an operator-chosen calendar term, without an order or payment. The term expires at the requested calendar end with no post-expiry grace, and idempotencyKey makes the command idempotent.",
+        "description": "Operator provisioning path: grants a sellable team token plan to an organization without creating an order or collecting a payment. The billing term comes from the selected package exactly like a paid team purchase (same period length and subscription lifecycle), and idempotencyKey makes the command idempotent.",
         "operationId": "teamSubscriptions.grant",
         "x-sdkwork-permission": "commerce.memberships.manage",
         "parameters": [],
@@ -3580,6 +3611,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "visibleOnStorefront": {
+            "type": "boolean",
+            "default": true,
+            "readOnly": true,
+            "description": "Whether this plan may appear in the storefront. Does not grant, revoke, or restore entitlements, or alter selling status."
           }
         }
       },
@@ -3894,6 +3931,10 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
             "description": "Gifted platform AI quota; non-negative, `0` means no gift."
+          },
+          "visibleOnStorefront": {
+            "type": "boolean",
+            "description": "Storefront visibility for the plan. Omitted on update preserves the current value; new plans default to true. Independent of lifecycle status, package availability, and existing entitlements."
           }
         }
       },
@@ -4579,11 +4620,9 @@
           "organizationId",
           "packageId",
           "seats",
-          "durationUnit",
-          "durationValue",
           "idempotencyKey"
         ],
-        "description": "Operator provisioning input for opening or extending an organization seat subscription. Reuses the sellable team token catalog; `idempotencyKey` makes a retry return the subscription already granted.",
+        "description": "Operator provisioning input for opening or extending an organization seat subscription without an order or payment. Reuses the sellable team token catalog and the selected package's own billing term (the same term a paid team purchase uses); `idempotencyKey` makes a retry return the subscription already granted.",
         "properties": {
           "organizationId": {
             "type": "string",
@@ -4603,22 +4642,6 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true,
             "description": "Licensed seat quantity. On an extension this is the new total and must not drop below the currently assigned seats under the strict policy."
-          },
-          "durationUnit": {
-            "type": "string",
-            "enum": [
-              "day",
-              "month",
-              "year"
-            ],
-            "description": "Calendar term unit."
-          },
-          "durationValue": {
-            "type": "string",
-            "format": "int64",
-            "pattern": "^-?[0-9]+$",
-            "x-sdkwork-int64-string": true,
-            "description": "Positive term length in `durationUnit` steps. Month/year terms end on the same calendar day after the requested number of months, never by a fixed 30/365-day approximation."
           },
           "extendExisting": {
             "type": "boolean",

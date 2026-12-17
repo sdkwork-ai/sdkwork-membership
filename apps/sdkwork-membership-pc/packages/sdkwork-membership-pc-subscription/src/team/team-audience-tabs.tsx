@@ -63,7 +63,7 @@ export function SdkworkSubscriptionAudienceTabs({
     <div className="flex w-full min-w-0 justify-center">
       <div
         aria-label={labels?.label ?? translate("token_plan.audience.label", "订阅类型")}
-        className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-white/5"
+          className="inline-flex max-w-full flex-nowrap items-center justify-center gap-2 overflow-x-auto rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-white/5"
         data-token-plan-audience-tabs
         role="tablist"
       >

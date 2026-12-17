@@ -15,4 +15,6 @@ export interface AdminMembershipPlanMutation {
   qualifications?: AdminMembershipQualificationItem[] | null;
   /** Gifted platform AI quota; non-negative, `0` means no gift. */
   giftQuota?: string;
+  /** Storefront visibility for the plan. Omitted on update preserves the current value; new plans default to true. Independent of lifecycle status, package availability, and existing entitlements. */
+  visibleOnStorefront?: boolean;
 }

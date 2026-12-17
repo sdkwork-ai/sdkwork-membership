@@ -123,9 +123,6 @@ struct AdminTeamSubscriptionGrantRequest {
     package_id: Option<i64>,
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
     seats: Option<i64>,
-    duration_unit: Option<String>,
-    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
-    duration_value: Option<i64>,
     extend_existing: Option<bool>,
     reason: Option<String>,
     idempotency_key: Option<String>,
@@ -1129,10 +1126,10 @@ async fn list_team_subscriptions(
 
 /// `POST /backend/v3/api/memberships/team_subscriptions/grant`.
 ///
-/// Opens (or extends) an organization seat subscription without an order:
-/// the operator picks a sellable team token package, a seat count, and a
-/// calendar term. The command is idempotent by `requestId` and the granted
-/// subscription expires at the requested calendar end with no grace period.
+/// Opens (or extends) an organization seat subscription without an order or
+/// payment: the operator picks a sellable team token package and a seat count.
+/// The package's own billing term is used, exactly like a paid team purchase.
+/// The command is idempotent by `requestId`.
 async fn grant_team_subscription(
     ctx: WebRequestContext,
     State(state): State<AdminMembershipState>,
@@ -1156,13 +1153,6 @@ async fn grant_team_subscription(
                 .seats
                 .filter(|value| *value > 0)
                 .ok_or_else(|| ApiProblem::bad_request("seats must be a positive int64 value"))?;
-            let duration_value = request
-                .duration_value
-                .filter(|value| *value > 0)
-                .ok_or_else(|| {
-                    ApiProblem::bad_request("durationValue must be a positive int64 value")
-                })?;
-            let duration_unit = normalize_team_term_unit(request.duration_unit.as_deref())?;
             let idempotency_key = normalize_required_text(
                 request.idempotency_key.as_deref(),
                 "idempotencyKey",
@@ -1176,8 +1166,6 @@ async fn grant_team_subscription(
                     organization_id,
                     package_id,
                     seats,
-                    duration_unit,
-                    duration_value,
                     extend_existing: request.extend_existing.unwrap_or(true),
                     reason,
                     request_id: idempotency_key,
@@ -1189,17 +1177,6 @@ async fn grant_team_subscription(
         }
         .await,
     )
-}
-
-/// Normalizes the operator term unit to the storage vocabulary.
-fn normalize_team_term_unit(value: Option<&str>) -> Result<String, ApiProblem> {
-    let unit = value.unwrap_or_default().trim().to_ascii_lowercase();
-    if !matches!(unit.as_str(), "day" | "month" | "year") {
-        return Err(ApiProblem::bad_request(
-            "durationUnit must be day, month, or year",
-        ));
-    }
-    Ok(unit)
 }
 
 fn admin_membership_subject_from_context(

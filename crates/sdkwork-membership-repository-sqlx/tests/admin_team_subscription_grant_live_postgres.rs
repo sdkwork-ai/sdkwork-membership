@@ -3,8 +3,8 @@
 //! Covers the commercial trial path end to end: the operator opens a team
 //! subscription without an order, the grant reuses the paid fulfillment
 //! pipeline, a repeated request id is idempotent, an extension continues the
-//! same subscription, and the lifecycle sweep expires it at the calendar end
-//! with no grace period.
+//! same subscription, and the lifecycle sweep expires it at the package term
+//! end like a paid purchase.
 //!
 //! Run with:
 //!
@@ -251,8 +251,6 @@ async fn seed_team_catalog(pool: &PgPool) {
 fn grant_command(
     request_id: &str,
     seats: i64,
-    unit: &str,
-    value: i64,
     extend: bool,
 ) -> AdminGrantTeamSubscriptionCommand {
     AdminGrantTeamSubscriptionCommand {
@@ -260,8 +258,6 @@ fn grant_command(
         organization_id: ORGANIZATION.to_owned(),
         package_id: PACKAGE_EXTERNAL_ID,
         seats,
-        duration_unit: unit.to_owned(),
-        duration_value: value,
         extend_existing: extend,
         reason: Some("marketing trial".to_owned()),
         request_id: request_id.to_owned(),
@@ -275,10 +271,10 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     let (pool, store) = isolated_store().await;
     seed_team_catalog(&pool).await;
 
-    // 1. Open a one-month trial with 8 seats. The owner must be the customer's
+// 1. Open a one-month subscription with 8 seats. The owner must be the customer's
     //    organization owner, not the platform operator.
     let opened = store
-        .grant_admin_team_subscription(grant_command("grant-1", 8, "month", 1, false))
+        .grant_admin_team_subscription(grant_command("grant-1", 8, false))
         .await
         .expect("grant team subscription");
     assert_eq!(opened.status, "active");
@@ -287,7 +283,7 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     assert_eq!(opened.plan_name.as_deref(), Some("Team Plan"));
 
     let row: (String, String, i32, bool) = sqlx::query_as(
-        "SELECT status, owner_user_id, seats_purchased, grace_until <= expires_at
+        "SELECT status, owner_user_id, seats_purchased, grace_until > expires_at
          FROM membership_subscription
          WHERE id = $1",
     )
@@ -298,7 +294,10 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     assert_eq!(row.0, "active");
     assert_eq!(row.1, OWNER_USER.to_string());
     assert_eq!(row.2, 8);
-    assert!(row.3, "a trial has no post-expiry grace window");
+    assert!(
+        row.3,
+        "an operator grant uses the same paid lifecycle (standard grace window)"
+    );
 
     let audit: (String, String, String) = sqlx::query_as(
         "SELECT action, reason, COALESCE(metadata ->> 'mode', '')
@@ -317,7 +316,7 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
 
     // 2. The same request id is a replay, not a second subscription.
     let replayed = store
-        .grant_admin_team_subscription(grant_command("grant-1", 8, "month", 1, false))
+        .grant_admin_team_subscription(grant_command("grant-1", 8, false))
         .await
         .expect("replay grant");
     assert_eq!(replayed.subscription_id, opened.subscription_id);
@@ -328,9 +327,9 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     assert_eq!(rows, 1, "a replayed request must not open a second term");
 
     // 3. Extending continues the same subscription, keeps the owner, and moves
-    //    the expiry forward by the requested calendar year.
+//    the expiry forward by the selected package's own term.
     let extended = store
-        .grant_admin_team_subscription(grant_command("grant-2", 10, "year", 1, true))
+        .grant_admin_team_subscription(grant_command("grant-2", 10, true))
         .await
         .expect("extend team subscription");
     assert_eq!(extended.subscription_id, opened.subscription_id);
@@ -381,7 +380,7 @@ async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
     seed_team_catalog(&pool).await;
 
     // Unknown organizations fail closed through the IAM directory port.
-    let mut unknown = grant_command("grant-unknown", 5, "day", 7, false);
+    let mut unknown = grant_command("grant-unknown", 5, false);
     unknown.organization_id = "999999".to_owned();
     let error = store
         .grant_admin_team_subscription(unknown)
@@ -395,7 +394,7 @@ async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
 
     // The package's seat range is authoritative.
     let error = store
-        .grant_admin_team_subscription(grant_command("grant-range", 4, "day", 7, false))
+        .grant_admin_team_subscription(grant_command("grant-range", 4, false))
         .await
         .expect_err("a seat count below the package minimum is refused");
     assert!(
@@ -405,11 +404,11 @@ async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
     );
 
     let opened = store
-        .grant_admin_team_subscription(grant_command("grant-a", 5, "day", 7, false))
+        .grant_admin_team_subscription(grant_command("grant-a", 5, false))
         .await
         .expect("grant team subscription");
     let error = store
-        .grant_admin_team_subscription(grant_command("grant-b", 5, "day", 7, false))
+        .grant_admin_team_subscription(grant_command("grant-b", 5, false))
         .await
         .expect_err("a running subscription cannot be overwritten");
     assert!(
@@ -454,7 +453,7 @@ async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
     .execute(&pool)
     .await
     .expect("insert second package");
-    let mut different_plan = grant_command("grant-c", 5, "day", 7, true);
+    let mut different_plan = grant_command("grant-c", 5, true);
     different_plan.package_id = 1002;
     let error = store
         .grant_admin_team_subscription(different_plan)
@@ -475,7 +474,7 @@ async fn concurrent_identical_grants_open_exactly_one_subscription() {
     let (pool, store) = isolated_store().await;
     seed_team_catalog(&pool).await;
 
-    let command = grant_command("grant-concurrent", 5, "month", 1, false);
+    let command = grant_command("grant-concurrent", 5, false);
     let first = store.clone();
     let second = store.clone();
     let (left, right) = tokio::join!(

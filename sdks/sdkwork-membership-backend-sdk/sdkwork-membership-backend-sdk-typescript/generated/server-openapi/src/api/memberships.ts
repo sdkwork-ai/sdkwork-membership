@@ -230,6 +230,7 @@ export interface MembershipsPackagesListParams {
   status?: string;
   page?: number;
   pageSize?: number;
+  visibleOnStorefront?: boolean;
 }
 
 export class MembershipsPackagesApi {
@@ -250,6 +251,7 @@ export class MembershipsPackagesApi {
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
+      { name: 'visibleOnStorefront', value: params?.visibleOnStorefront, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: AdminMembershipPackageItem[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/packages`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
@@ -276,6 +278,7 @@ export interface MembershipsPackageGroupsListParams {
   status?: string;
   page?: number;
   pageSize?: number;
+  visibleOnStorefront?: boolean;
 }
 
 export class MembershipsPackageGroupsApi {
@@ -294,6 +297,7 @@ export class MembershipsPackageGroupsApi {
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
+      { name: 'visibleOnStorefront', value: params?.visibleOnStorefront, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: AdminMembershipPackageGroupItem[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/package_groups`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
@@ -321,6 +325,7 @@ export interface MembershipsPlansListParams {
   status?: string;
   page?: number;
   pageSize?: number;
+  visibleOnStorefront?: boolean;
 }
 
 export class MembershipsPlansApi {
@@ -340,6 +345,7 @@ export class MembershipsPlansApi {
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
+      { name: 'visibleOnStorefront', value: params?.visibleOnStorefront, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: AdminMembershipPlanItem[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/plans`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }

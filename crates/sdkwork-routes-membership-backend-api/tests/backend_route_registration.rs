@@ -379,7 +379,7 @@ fn team_subscription_grant_is_registered_with_manage_permission() {
 
     let request =
         &contract["components"]["schemas"]["AdminTeamSubscriptionGrantRequest"]["properties"];
-    for field in ["packageId", "seats", "durationValue"] {
+    for field in ["packageId", "seats"] {
         assert_eq!("string", request[field]["type"], "{field} must be a string");
         assert_eq!("int64", request[field]["format"], "{field} must be int64");
         assert_eq!(
@@ -387,10 +387,9 @@ fn team_subscription_grant_is_registered_with_manage_permission() {
             "{field} must declare x-sdkwork-int64-string",
         );
     }
-    assert_eq!(
-        serde_json::json!(["day", "month", "year"]),
-        request["durationUnit"]["enum"],
-        "the operator term must accept calendar units only",
+    assert!(
+        request.get("durationUnit").is_none() && request.get("durationValue").is_none(),
+        "the operator grant uses the package's own term, not a free calendar term",
     );
     assert_eq!(true, request["extendExisting"]["default"]);
 }

@@ -24,4 +24,6 @@ export interface AdminMembershipPlanItem {
   packageCount: string;
   /** Distinct billing cycles (`once` | `day` | `week` | `month` | `quarter` | `year`) of the package groups that sell this plan, in canonical order. */
   billingCycles: string[];
+  /** Whether this plan may appear in the storefront. Does not grant, revoke, or restore entitlements, or alter selling status. */
+  visibleOnStorefront?: boolean;
 }

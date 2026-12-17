@@ -1,4 +1,4 @@
-/** Operator provisioning input for opening or extending an organization seat subscription. Reuses the sellable team token catalog; `idempotencyKey` makes a retry return the subscription already granted. */
+/** Operator provisioning input for opening or extending an organization seat subscription without an order or payment. Reuses the sellable team token catalog and the selected package's own billing term (the same term a paid team purchase uses); `idempotencyKey` makes a retry return the subscription already granted. */
 export interface AdminTeamSubscriptionGrantRequest {
   /** IAM organization id being licensed. The backend verifies it belongs to the caller tenant through the IAM directory port. */
   organizationId: string;
@@ -6,10 +6,6 @@ export interface AdminTeamSubscriptionGrantRequest {
   packageId: string;
   /** Licensed seat quantity. On an extension this is the new total and must not drop below the currently assigned seats under the strict policy. */
   seats: string;
-  /** Calendar term unit. */
-  durationUnit: 'day' | 'month' | 'year';
-  /** Positive term length in `durationUnit` steps. Month/year terms end on the same calendar day after the requested number of months, never by a fixed 30/365-day approximation. */
-  durationValue: string;
   /** Extend the organization's running term from its current expiry. When false, an already licensed organization is rejected with `team_subscription_already_exists`. */
   extendExisting?: boolean;
   /** Operator note stored in the subscription change log. */

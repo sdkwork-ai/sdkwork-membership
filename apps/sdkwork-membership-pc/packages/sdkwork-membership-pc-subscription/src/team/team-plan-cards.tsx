@@ -273,7 +273,7 @@ export function SdkworkTeamPlanCards({
           ) : null}
           <div
             aria-label={copy("token_plan.team.period", "计费周期")}
-            className="inline-flex flex-wrap gap-0.5 rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-white/10 dark:bg-white/5"
+            className="inline-flex max-w-full flex-nowrap gap-0.5 overflow-x-auto rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-white/10 dark:bg-white/5"
             data-team-cycle-tabs
             role="group"
           >
@@ -367,7 +367,7 @@ export function SdkworkTeamPlanCards({
       ) : null}
 
       {!isLoading && !loadError && plans.length > 0 ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-4" data-team-plan-grid>
           {plans.map((group) => {
             const activePackage = selectTeamPlanPackage(group, activeOption);
             if (!activePackage) {

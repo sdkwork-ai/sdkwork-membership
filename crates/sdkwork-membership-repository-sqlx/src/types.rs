@@ -1748,9 +1748,6 @@ pub struct AdminGrantTeamSubscriptionCommand {
     /// Licensed seat quantity. On an extension this is the new total and must
     /// not drop below the currently assigned seats under the strict policy.
     pub seats: i64,
-    /// Term unit (`day` | `month` | `year`) and length.
-    pub duration_unit: String,
-    pub duration_value: i64,
     /// Extend an existing active term from its current expiry. When false the
     /// command refuses to overwrite an organization that is already licensed.
     pub extend_existing: bool,

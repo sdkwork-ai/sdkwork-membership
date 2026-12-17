@@ -8220,8 +8220,9 @@ async fn allocate_admin_team_seats(
 
 /// Opens or extends one organization seat subscription from the admin console.
 ///
-/// The commercial intent is a customer trial opened during marketing, so the
-/// command deliberately reuses the paid fulfillment pipeline:
+/// The commercial intent is an operator-opened subscription with no order or
+/// payment, and the command deliberately reuses the paid fulfillment pipeline
+/// unchanged apart from the missing payment:
 ///
 /// - the package must be a sellable `team` + `token` package, resolved with the
 ///   same catalog query the buyer path uses;
@@ -8230,9 +8231,10 @@ async fn allocate_admin_team_seats(
 ///   transaction because there is no payment step to wait for;
 /// - an existing active term is extended from its current expiry, keeping the
 ///   same owner so the seat pool and credit account stay coherent;
-/// - the term end is the operator's calendar duration with `grace_until =
-///   expires_at`, so the lifecycle sweep expires the trial at its expiry
-///   instead of granting the standard seven renewal grace days.
+/// - the billing term is the selected package's own term (the same fixed day
+///   count a paid team purchase uses) and the standard paid lifecycle/grace
+///   applies, so an operator grant and a paid purchase of the same package are
+///   the same subscription.
 ///
 /// The `request_id` is the idempotency key: a retry after a timeout returns the
 /// already granted subscription instead of opening a second term.
@@ -8268,10 +8270,6 @@ async fn grant_admin_team_subscription(
     let order_no = format!("ADMIN-GRANT-{request_id}");
     let idempotency_key = format!("admin-team-grant:{request_id}");
     let numeric_organization_id = parse_membership_numeric_organization_scope(&organization_id);
-    let duration = MembershipTermDuration {
-        unit: command.duration_unit.clone(),
-        value: command.duration_value,
-    };
     let requested_at = command.requested_at.trim().to_owned();
 
     let mut tx = pool.begin().await.map_err(|error| {
@@ -8466,8 +8464,11 @@ async fn grant_admin_team_subscription(
         action: action.clone(),
         seats: command.seats,
         organization_subject_id: Some(organization_id.clone()),
-        duration_override: Some(duration.clone()),
-        grace_days_override: Some(0),
+        // An operator grant is the same subscription a paid order would buy:
+        // the package's own term and the standard paid lifecycle, only without
+        // an order or payment.
+        duration_override: None,
+        grace_days_override: None,
         seats_explicit: true,
     };
     reserve_membership_purchase(&mut tx, &submit).await?;
@@ -8492,7 +8493,8 @@ async fn grant_admin_team_subscription(
         owner_user_id,
         &audit_action,
         &from_status,
-        &duration,
+        package.item.duration_days,
+        package.item.recurrence_cycle.as_deref(),
         &activated_at,
     )
     .await?;
@@ -8545,11 +8547,6 @@ fn validate_admin_team_grant(
             ));
         }
     }
-    MembershipTermDuration {
-        unit: command.duration_unit.clone(),
-        value: command.duration_value,
-    }
-    .validate()?;
     Ok(())
 }
 
@@ -8599,14 +8596,16 @@ async fn insert_admin_team_grant_change_log(
     owner_user_id: i64,
     action: &str,
     from_status: &str,
-    duration: &MembershipTermDuration,
+    duration_days: i64,
+    recurrence_cycle: Option<&str>,
     created_at: &str,
 ) -> AppMembershipResult<()> {
     let metadata = serde_json::json!({
         "mode": "admin_team_grant",
         "seats": command.seats,
-        "durationUnit": duration.normalized_unit(),
-        "durationValue": duration.value,
+        "durationDays": duration_days,
+        "recurrenceCycle": recurrence_cycle.unwrap_or(""),
+        "packageId": command.package_id,
         "requestId": command.request_id.trim(),
         "organizationId": organization_id,
         "grantNote": command.reason.as_deref().unwrap_or("").trim(),
@@ -10987,8 +10986,6 @@ mod tests {
             organization_id: " ".to_owned(),
             package_id: 1,
             seats: 1,
-            duration_unit: "day".to_owned(),
-            duration_value: 7,
             extend_existing: true,
             reason: None,
             request_id: "req-1".to_owned(),

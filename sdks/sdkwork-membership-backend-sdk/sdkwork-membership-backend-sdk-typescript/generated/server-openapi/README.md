@@ -1,4 +1,4 @@
-# sdkwork-membership-backend-sdk-typescript
+# sdkwork-membership-backend-sdk
 
 Generated SDKWork v3 dual-token transport SDK.
 
