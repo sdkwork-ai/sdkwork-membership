@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Building2, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
 
@@ -231,7 +231,18 @@ function toPurchaseResult(payment: SdkworkTeamCheckoutPayment): SdkworkSubscript
  *
  * @returns the team surface mounted by the shared catalog page.
  */
-export function SdkworkTeamSubscriptionSurface() {
+export interface SdkworkTeamSubscriptionSurfaceProps {
+  /**
+   * Host-controlled refresh signal. Bumping the value re-reads the
+   * organization overview without remounting the surface; a host uses it after
+   * a coupon redemption activates a subscription. Omitted means no change.
+   */
+  refreshToken?: number;
+}
+
+export function SdkworkTeamSubscriptionSurface({
+  refreshToken = 0,
+}: SdkworkTeamSubscriptionSurfaceProps = {}) {
   const {
     port,
     onLoginRequired,
@@ -243,6 +254,7 @@ export function SdkworkTeamSubscriptionSurface() {
   } = useSdkworkTeamSurfaceRuntime();
   const copy = useSdkworkTeamTranslate();
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
+  const lastRefreshTokenRef = useRef(refreshToken);
   const [isExpanding, setIsExpanding] = useState(false);
   const [checkout, setCheckout] = useState<PendingTeamCheckout | null>(null);
   const [organizationNames, setOrganizationNames] = useState<Record<string, string>>({});
@@ -273,6 +285,14 @@ export function SdkworkTeamSubscriptionSurface() {
       void bootstrap().catch(() => undefined);
     }
   }, [bootstrap, state.isBootstrapped, state.isLoading, state.lastError]);
+
+  useEffect(() => {
+    if (lastRefreshTokenRef.current === refreshToken) {
+      return;
+    }
+    lastRefreshTokenRef.current = refreshToken;
+    refresh();
+  }, [refresh, refreshToken]);
 
   const overview = state.snapshot?.overview;
   const organizations = resolveTeamOrganizationChoices(
