@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Check, Minus, Plus, Sparkles, Ticket, UsersRound } from "lucide-react";
 import { Button, EmptyState, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
 
@@ -367,7 +367,14 @@ export function SdkworkTeamPlanCards({
       ) : null}
 
       {!isLoading && !loadError && plans.length > 0 ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-4" data-team-plan-grid>
+        <div
+          className="sdkwork-team-plan-grid grid grid-cols-1 gap-5 md:grid-cols-4"
+          data-team-plan-grid
+          style={{
+            // One row holds every plan up to four columns; a fifth plan wraps.
+            "--sdkwork-team-plan-columns": String(Math.min(4, Math.max(1, plans.length))),
+          } as CSSProperties}
+        >
           {plans.map((group) => {
             const activePackage = selectTeamPlanPackage(group, activeOption);
             if (!activePackage) {

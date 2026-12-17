@@ -239,6 +239,7 @@ export function SdkworkTeamSubscriptionSurface() {
     checkoutModal: CheckoutModal,
     locale,
     signedIn,
+    showOrganizationHeader: showOrganizationHeaderFlag,
   } = useSdkworkTeamSurfaceRuntime();
   const copy = useSdkworkTeamTranslate();
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
@@ -585,7 +586,8 @@ export function SdkworkTeamSubscriptionSurface() {
     || "";
   // The page never announces a missing organization up front: the buyer sees
   // the plans, and the billing organization is resolved when the order starts.
-  const showOrganizationHeader = isUnbound || organizationName.length > 0;
+  const showOrganizationHeader = showOrganizationHeaderFlag !== false
+    && (isUnbound || organizationName.length > 0);
   const organizationTitle = isUnbound
     ? copy("token_plan.team.unbound_title", "尚未绑定组织")
     : organizationName;

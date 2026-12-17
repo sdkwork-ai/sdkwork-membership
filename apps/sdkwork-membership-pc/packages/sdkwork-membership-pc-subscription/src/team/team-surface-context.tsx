@@ -37,6 +37,13 @@ export interface SdkworkTeamSurfaceRuntime {
    * in, so an existing host keeps today's behavior.
    */
   signedIn?: boolean;
+  /**
+   * Whether the shared surface renders its own organization header (current
+   * organization, caller role, subtitle and retry). Hosts that render their own
+   * page header — the enterprise console — set this to false. Omitted means
+   * shown, so every existing host keeps today's behavior.
+   */
+  showOrganizationHeader?: boolean;
   /** Toast sink; the page falls back to `console.error` when the host omits it. */
   onNotify: SdkworkTeamNotify;
   /** Host checkout dialog the team seat payment reuses. */
@@ -67,6 +74,7 @@ export function SdkworkTeamSurfaceProvider({
     value.onLoginRequired,
     value.onNotify,
     value.port,
+    value.showOrganizationHeader,
     value.signedIn,
     value.translate,
   ]);
