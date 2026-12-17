@@ -116,6 +116,7 @@ export interface SdkworkSubscriptionMessages {
     categoryCommunity: string;
     categoryLabel: string;
     categoryToken: string;
+    noPlans: string;
   };
   levelGrid: {
     empty: string;
@@ -395,6 +396,7 @@ const EN_US_MESSAGES: SdkworkSubscriptionMessages = {
     categoryCommunity: "Community",
     categoryLabel: "Plan family",
     categoryToken: "Token Plan",
+    noPlans: "No plans available yet",
   },
   levelGrid: {
     empty: "Membership level comparison will appear when the current runtime exposes membership levels.",
@@ -639,6 +641,7 @@ const ZH_CN_MESSAGES: SdkworkSubscriptionMessages = {
     categoryCommunity: "圈子社区",
     categoryLabel: "套餐体系",
     categoryToken: "Token 套餐",
+    noPlans: "暂无套餐",
   },
   levelGrid: {
     empty: "当运行时提供会员等级数据后，这里会展示完整的等级对比。",

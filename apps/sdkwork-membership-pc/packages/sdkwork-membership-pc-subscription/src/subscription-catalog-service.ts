@@ -161,7 +161,7 @@ export function createSdkworkSubscriptionCatalogService(
       const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
       const allowed = new Set(plans.map(plan => toSdkworkMembershipNumber(plan.rank ?? plan.id)));
       const packageGroups = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackageGroup>(rawGroupsPayload).map(group => ({
-        ...group, packages: (group.packages ?? []).filter(pkg => allowed.has(toSdkworkMembershipNumber(pkg.planRank ?? pkg.planId ?? pkg.id))),
+        ...group, packages: (group.packages ?? []).filter(pkg => allowed.has(resolvePlanRankFromPackage(pkg, plans))),
       })).filter(group => (group.packages?.length ?? 0) > 0);
       const benefitsByRank = Object.fromEntries(Object.entries(benefits).filter(([key]) => allowed.has(Number(key))));
       const billingCycles = packageGroups.length ? mapPackageGroupsToBillingCycles(packageGroups) : [];
@@ -241,12 +241,7 @@ export function createSdkworkSubscriptionCatalogService(
           );
           if (status?.active) {
             const packages = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackage>(packagesPayload);
-            const allowedRanks = new Set(unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload)
-        .map((plan) => toSdkworkMembershipNumber(plan.rank ?? plan.id)));
-      for (const group of packageGroups) {
-        group.packages = group.packages?.filter((pkg) => allowedRanks.has(resolvePlanRankFromPackage(pkg, unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload))));
-      }
-      const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
+            const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
             const selected = packages.find((pkg) => toSdkworkMembershipNumber(pkg.id) === input.packageId);
             if (!selected) {
               // The purchase is outside the personal token-plan catalog (an
