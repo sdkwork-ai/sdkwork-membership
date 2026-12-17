@@ -362,7 +362,9 @@ export function SdkworkTeamSeatDirectory({
               </thead>
               <tbody>
                 {rows.map((row) => {
-                  const roleCopy = ROLE_COPY[row.membershipKind] ?? ROLE_COPY.member;
+                  const roleCopy = ROLE_COPY[row.membershipKind]
+                    ?? ROLE_COPY.member
+                    ?? { key: "token_plan.team.role_member", fallback: "成员" };
                   const isAssigned = row.isAssigned;
                   const isPending = pendingUserId === row.userId;
                   const assignDisabled = isPending || (!isAssigned && isStrictAtCapacity);
