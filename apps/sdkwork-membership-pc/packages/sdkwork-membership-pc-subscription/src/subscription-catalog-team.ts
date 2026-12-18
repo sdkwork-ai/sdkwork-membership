@@ -11,6 +11,7 @@
 import type { SdkworkSubscriptionCatalogTranslate } from "./subscription-catalog-host";
 import type {
   SdkworkSubscriptionAudienceLabels,
+  SdkworkTeamSeatPermissionInput,
   SdkworkTeamSubscriptionPort,
 } from "./team";
 
@@ -36,4 +37,19 @@ export interface SdkworkSubscriptionCatalogTeamProps {
    * requested for a guest. Omitted means signed in.
    */
   signedIn?: boolean;
+  /**
+   * Seat permissions resolved by the host from the verified session.
+   *
+   * Omitted means every seat permission is false: the shared surface keeps the
+   * subscription summary and plan cards without loading the seat roster or
+   * rendering seat controls.
+   */
+  seatPermissions?: SdkworkTeamSeatPermissionInput;
+  /**
+   * Explicit opt-in for the seat directory and the IAM roster walk.
+   *
+   * Even with this flag the roster is read only when `seatPermissions` grants
+   * seat read or manage; the safe default is false.
+   */
+  includeSeatRoster?: boolean;
 }

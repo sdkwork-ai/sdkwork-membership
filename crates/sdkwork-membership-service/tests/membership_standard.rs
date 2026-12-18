@@ -1,4 +1,6 @@
-use sdkwork_contract_service::{CommerceServiceError, CommerceSurfaceProfile};
+use sdkwork_contract_service::{
+    CommerceServiceError, CommerceServiceErrorKind, CommerceSurfaceProfile,
+};
 use sdkwork_membership_service::{
     allocate_team_seat_number, membership_service_contract, validate_team_seat_policy_transition,
     EntitlementGrantDraft, MembershipActivationDraft, MembershipAudience, MembershipBillingCycle,
@@ -442,6 +444,11 @@ fn membership_seat_policy_vocabulary_is_strict_and_flex_overflow() {
     assert_eq!(draft.seat_policy, MembershipSeatPolicy::Strict);
     assert!(!draft.auto_assign_seat);
     assert!(TeamSeatPolicyDraft::new("lenient", true).is_err());
+    // Legacy rows stay readable, but a policy update can no longer enable the
+    // overflow exception.
+    let error = TeamSeatPolicyDraft::new("flex_overflow", true)
+        .expect_err("flex_overflow must not be accepted as an update target");
+    assert_eq!(error.kind(), &CommerceServiceErrorKind::Validation);
 }
 
 #[test]
@@ -456,12 +463,12 @@ fn team_seat_allocation_picks_the_lowest_free_seat() {
         allocate_team_seat_number(MembershipSeatPolicy::Strict, 5, 4, &[1, 2, 3, 5]).unwrap(),
         4
     );
-    // Full licensed capacity still allocates the next seat under flex overflow.
+    // A legacy flex_overflow value grants no allocation exception: capacity
+    // exhaustion is rejected under every stored policy.
     assert_eq!(
-        allocate_team_seat_number(MembershipSeatPolicy::FlexOverflow, 3, 3, &[1, 2, 3]).unwrap(),
-        4
+        allocate_team_seat_number(MembershipSeatPolicy::FlexOverflow, 3, 3, &[1, 2, 3]).unwrap_err(),
+        CommerceServiceError::conflict("seat_capacity_exceeded")
     );
-    // Strict capacity exhaustion is rejected, not silently overflowed.
     assert_eq!(
         allocate_team_seat_number(MembershipSeatPolicy::Strict, 3, 3, &[1, 2, 3]).unwrap_err(),
         CommerceServiceError::conflict("seat_capacity_exceeded")
@@ -472,7 +479,9 @@ fn team_seat_allocation_picks_the_lowest_free_seat() {
 fn team_seat_policy_switch_to_strict_requires_capacity() {
     assert!(validate_team_seat_policy_transition(MembershipSeatPolicy::Strict, 5, 5).is_ok());
     assert!(validate_team_seat_policy_transition(MembershipSeatPolicy::Strict, 5, 6).is_err());
-    assert!(validate_team_seat_policy_transition(MembershipSeatPolicy::FlexOverflow, 5, 6).is_ok());
+    let error = validate_team_seat_policy_transition(MembershipSeatPolicy::FlexOverflow, 5, 6)
+        .expect_err("flex_overflow can no longer be enabled");
+    assert_eq!(error.kind(), &CommerceServiceErrorKind::Validation);
 }
 
 #[test]

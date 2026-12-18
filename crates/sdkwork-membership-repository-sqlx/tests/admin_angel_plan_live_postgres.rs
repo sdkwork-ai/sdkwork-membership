@@ -99,6 +99,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
                 benefits: None,
                 qualifications: Some(vec![qualification()]),
                 gift_quota_points: 20_000,
+                visible_on_storefront: None,
                 status: "active".to_owned(),
             },
             request_id: "angel-plan-create".to_owned(),
@@ -139,6 +140,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
                     },
                 ]),
                 gift_quota_points: 0,
+                visible_on_storefront: None,
                 status: "active".to_owned(),
             },
             request_id: "angel-plan-update".to_owned(),
@@ -162,6 +164,7 @@ async fn angel_plan_round_trips_qualifications_and_gift_quota() {
             category: Some("investment".to_owned()),
             audience: Some("angel".to_owned()),
             purchase_model: None,
+            visible_on_storefront: None,
             status: None,
             page: Some(1),
             page_size: Some(20),
@@ -301,6 +304,7 @@ async fn angel_purchase_grants_its_qualification_and_gift_quota() {
             duration_override: None,
             grace_days_override: None,
             seats_explicit: false,
+            team_term: None,
         })
         .await
         .expect("submit angel purchase");

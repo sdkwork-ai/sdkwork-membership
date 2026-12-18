@@ -18,6 +18,10 @@ export interface AdminMembershipPackageItem {
   seatMax: string;
   /** Membership points every assigned seat receives per billing period. */
   seatPointsAmount: string;
+  /** Optional monthly team Credits rate per seat. Null keeps legacy package-period points issuance. */
+  seatMonthlyCreditQuantity?: string | null;
+  /** Policy version paired with seatMonthlyCreditQuantity. */
+  seatCreditPolicyVersion?: string | null;
   /** Discount rate percentage: 100 means no discount, 90 means pay 90 percent of the price. */
   discount: number;
   status: 'active' | 'inactive' | 'disabled';

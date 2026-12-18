@@ -181,6 +181,14 @@ function renderPage(team?: SdkworkSubscriptionCatalogTeamProps, onLoginRequired?
   );
 }
 
+const FULL_SEAT_ACCESS: Pick<
+  SdkworkSubscriptionCatalogTeamProps,
+  "seatPermissions" | "includeSeatRoster"
+> = {
+  seatPermissions: { read: true, manage: true, export: true, subscriptionRead: true },
+  includeSeatRoster: true,
+};
+
 const personalOverview: SdkworkTeamSubscriptionOverview = {
   autoAssignSeat: true,
   hasSubscription: false,
@@ -292,7 +300,7 @@ describe("shared subscription catalog team capability", () => {
       },
       seatAssignments: [{ assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" }],
     });
-    const view = renderPage({ port });
+    const view = renderPage({ port, ...FULL_SEAT_ACCESS });
 
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
@@ -307,6 +315,34 @@ describe("shared subscription catalog team capability", () => {
     expect(await screen.findByText("Team Pro")).toBeInTheDocument();
     expect(view.container.querySelector('[data-seat-state="active"]')).not.toBeNull();
     expect(view.container.querySelector('[data-seat-state="unassigned"]')).not.toBeNull();
+  });
+
+  it("keeps the seat roster, directory and policy off when the host grants no seat capability", async () => {
+    const { port } = createFakePort({
+      overview: {
+        autoAssignSeat: true,
+        expiresAt: "2026-12-31T00:00:00Z",
+        hasSubscription: true,
+        organizationId: "org-1",
+        planName: "Team Pro",
+        seatPolicy: "strict",
+        seatsAvailable: 1,
+        seatsPurchased: 3,
+        seatsUsed: 2,
+      },
+      seatAssignments: [{ assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" }],
+    });
+    const view = renderPage({ port });
+
+    fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+    await waitFor(() => {
+      expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
+    });
+
+    expect(view.container.querySelector("[data-team-seat-directory]")).toBeNull();
+    expect(view.container.querySelector("[data-team-seat-policy]")).toBeNull();
+    expect(port.listSeatAssignments).not.toHaveBeenCalled();
+    expect(port.listRosterPage).not.toHaveBeenCalled();
   });
 
   // The auto-assign switch only records an intent. Without this action an
@@ -337,7 +373,7 @@ describe("shared subscription catalog team capability", () => {
       },
       seatAssignments: [{ assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" }],
     });
-    const view = renderPage({ port });
+    const view = renderPage({ port, ...FULL_SEAT_ACCESS });
 
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 
@@ -386,7 +422,7 @@ describe("shared subscription catalog team capability", () => {
         { assignedAt: "2026-01-01T00:00:00Z", seatNo: 1, userId: "u-1" },
       ],
     });
-    const view = renderPage({ port });
+    const view = renderPage({ port, ...FULL_SEAT_ACCESS });
 
     fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
 

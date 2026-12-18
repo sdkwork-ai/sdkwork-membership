@@ -413,3 +413,27 @@ fn admin_package_read_model_exposes_the_team_seat_range() {
         );
     }
 }
+
+#[test]
+fn admin_package_contract_exposes_optional_monthly_team_credit_policy() {
+    let contract: serde_json::Value =
+        serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
+    let item = &contract["components"]["schemas"]["AdminMembershipPackageItem"];
+    assert_eq!(
+        true, item["properties"]["seatMonthlyCreditQuantity"]["x-sdkwork-int64-string"],
+        "admin package read model must keep the monthly rate as an int64 string",
+    );
+    assert_eq!(
+        "int64",
+        item["properties"]["seatMonthlyCreditQuantity"]["format"]
+    );
+    let mutation = &contract["components"]["schemas"]["AdminMembershipPackageMutation"];
+    let properties = mutation["properties"].as_object().expect("mutation properties");
+    assert!(properties.contains_key("seatMonthlyCreditQuantity"));
+    assert!(properties.contains_key("seatCreditPolicyVersion"));
+    let required = mutation["required"].as_array().expect("required fields");
+    assert!(
+        !required.iter().any(|value| value == "seatMonthlyCreditQuantity"),
+        "omitting the policy must preserve the existing setting"
+    );
+}

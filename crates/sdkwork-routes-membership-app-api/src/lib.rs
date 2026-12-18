@@ -11,7 +11,7 @@ mod subject;
 pub mod web_bootstrap;
 
 pub use manifest::{app_route_manifest, APP_API_HTTP_ROUTE_MANIFEST};
-pub use router::app_membership_router_with_postgres_pool;
+pub use router::{app_membership_router_with_postgres_pool, app_membership_router_with_store};
 pub use routes::{build_membership_app_router, build_membership_app_router_with_framework};
 pub use web_bootstrap::wrap_router_with_web_framework_from_env;
 

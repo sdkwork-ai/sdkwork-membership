@@ -4,7 +4,7 @@ export interface AdminTeamSubscriptionGrantRequest {
   organizationId: string;
   /** Catalog package external id of a sellable team token package. */
   packageId: string;
-  /** Licensed seat quantity. On an extension this is the new total and must not drop below the currently assigned seats under the strict policy. */
+  /** Licensed seat quantity. On an extension this must equal the existing seats_purchased: renew/extend never changes the seat quantity. Seat expansion uses the separate paid `add_seats` action. */
   seats: string;
   /** Extend the organization's running term from its current expiry. When false, an already licensed organization is rejected with `team_subscription_already_exists`. */
   extendExisting?: boolean;

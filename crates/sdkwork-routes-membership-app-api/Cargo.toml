@@ -29,7 +29,9 @@ sdkwork-web-bootstrap.workspace = true
 sdkwork-iam-web-adapter.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 tokio.workspace = true
+tower = { workspace = true, features = ["util"] }
 
 [build-dependencies]
 sdkwork-web-build.workspace = true

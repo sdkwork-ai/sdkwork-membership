@@ -18,6 +18,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use sdkwork_contract_service::CommerceServiceErrorKind;
 use sdkwork_iam_directory_repository_sqlx::{
     IamDirectoryError, IamDirectoryFuture, IamOrganizationDirectory, IamOrganizationMemberQuery,
     IamOrganizationMemberRecord, IamOrganizationRecord,
@@ -188,6 +189,57 @@ async fn isolated_store() -> (PgPool, PostgresCommerceMembershipStore) {
     .execute(&pool)
     .await
     .expect("apply membership baseline");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0014_membership_team_seat_suspension.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat suspension migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0015_membership_team_seat_claims.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat claims migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0017_membership_team_term.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team term migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0018_membership_team_credit_issuance.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team credit issuance migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0019_membership_team_seat_shrink.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat shrink migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0021_membership_team_seat_first_source.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat first source migration");
+    // The checked-in DDL baseline predates the storefront visibility columns
+    // the production catalog queries already reference (same pre-existing
+    // schema-parity gap handled by default_list_order_live_postgres).
+    sqlx::raw_sql(
+        "ALTER TABLE membership_plan ADD COLUMN IF NOT EXISTS visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE; \
+         CREATE TABLE IF NOT EXISTS membership_catalog_visibility (\
+             tenant_id TEXT NOT NULL, \
+             organization_id TEXT NOT NULL DEFAULT '0', \
+             audience TEXT NOT NULL, \
+             visible BOOLEAN NOT NULL DEFAULT TRUE\
+         );",
+    )
+    .execute(&pool)
+    .await
+    .expect("add the current catalog visibility schema to the test schema");
     admin.close().await;
 
     let store = PostgresCommerceMembershipStore::with_organization_directory(
@@ -248,11 +300,7 @@ async fn seed_team_catalog(pool: &PgPool) {
     .expect("insert team package");
 }
 
-fn grant_command(
-    request_id: &str,
-    seats: i64,
-    extend: bool,
-) -> AdminGrantTeamSubscriptionCommand {
+fn grant_command(request_id: &str, seats: i64, extend: bool) -> AdminGrantTeamSubscriptionCommand {
     AdminGrantTeamSubscriptionCommand {
         subject: operator(),
         organization_id: ORGANIZATION.to_owned(),
@@ -271,7 +319,7 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     let (pool, store) = isolated_store().await;
     seed_team_catalog(&pool).await;
 
-// 1. Open a one-month subscription with 8 seats. The owner must be the customer's
+    // 1. Open a one-month subscription with 8 seats. The owner must be the customer's
     //    organization owner, not the platform operator.
     let opened = store
         .grant_admin_team_subscription(grant_command("grant-1", 8, false))
@@ -327,14 +375,21 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     assert_eq!(rows, 1, "a replayed request must not open a second term");
 
     // 3. Extending continues the same subscription, keeps the owner, and moves
-//    the expiry forward by the selected package's own term.
+    //    the expiry forward by the selected package's own term. A renewal never
+    //    changes the seat quantity: only the paid add_seats action may expand.
     let extended = store
-        .grant_admin_team_subscription(grant_command("grant-2", 10, true))
+        .grant_admin_team_subscription(grant_command("grant-2", 8, true))
         .await
         .expect("extend team subscription");
     assert_eq!(extended.subscription_id, opened.subscription_id);
-    assert_eq!(extended.seats_purchased, 10);
+    assert_eq!(extended.seats_purchased, 8);
     assert!(extended.expires_at > opened.expires_at);
+    let error = store
+        .grant_admin_team_subscription(grant_command("grant-seat-change", 10, true))
+        .await
+        .expect_err("an extension must not change the seat quantity");
+    assert_eq!(error.kind(), &CommerceServiceErrorKind::Validation);
+    assert!(error.message().contains("add_seats"));
     let extend_audit: (String, String) = sqlx::query_as(
         "SELECT action, reason FROM membership_change_log
          WHERE subscription_id = $1

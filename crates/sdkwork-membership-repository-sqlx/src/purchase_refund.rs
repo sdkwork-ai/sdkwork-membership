@@ -126,7 +126,7 @@ pub(crate) async fn load_previous_subscription(
         FROM membership_subscription ms
         WHERE ms.tenant_id = CAST($1 AS TEXT)
           AND ms.id = CAST($2 AS TEXT)
-          AND (ms.organization_id = '0' OR ms.organization_id = CAST($3 AS TEXT))
+          AND ms.organization_id = CAST($3 AS TEXT)
         LIMIT 1
         "#,
     )
@@ -278,6 +278,18 @@ pub(crate) async fn compensate_paid_purchase(
             return Err(CommerceServiceError::conflict(format!(
                 "membership refund action {action} is not compensable"
             )))
+        }
+    }
+    if snapshot.action == "purchase" {
+        if let Some(subscription_id) = snapshot.subscription_id.as_deref() {
+            crate::team_credit::enqueue_team_credit_refund_cap_in_tx(
+                &mut tx,
+                command.subject.tenant_id,
+                subscription_id,
+                &receipt_id,
+                &current_timestamp_string(),
+            )
+            .await?;
         }
     }
     sqlx::query(
@@ -740,14 +752,20 @@ async fn cancel_purchased_subscription(
         .ok_or_else(|| CommerceServiceError::invalid_state("membership period is missing"))?;
     let now = current_timestamp_string();
     let seats = sqlx::query(
-        "SELECT id, user_id, seat_no FROM membership_seat_assignment WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2 AND state = 'active' FOR UPDATE"
+        "SELECT id, user_id, seat_no FROM membership_seat_assignment WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2 AND state IN ('active', 'suspended') FOR UPDATE"
     ).bind(subject.tenant_id).bind(subscription_id).fetch_all(&mut **tx).await
     .map_err(|error| crate::postgres::store_error("failed to lock refunded membership seats", error))?;
     for seat in &seats {
+        let seat_id = string_cell(seat, "id");
         sqlx::query(
             "UPDATE membership_seat_assignment SET state = 'revoked', revoked_at = CAST($2 AS TIMESTAMPTZ), revoked_reason = 'membership_purchase_refunded', revoke_actor_user_id = CAST($3 AS TEXT), version = version + 1, updated_at = CAST($2 AS TIMESTAMPTZ) WHERE id = $1"
-        ).bind(string_cell(seat, "id")).bind(&now).bind(subject.user_id).execute(&mut **tx).await
+        ).bind(&seat_id).bind(&now).bind(subject.user_id).execute(&mut **tx).await
         .map_err(|error| crate::postgres::store_error("failed to revoke refunded membership seat", error))?;
+        // A closed grant must not keep an active source claim (INV-02).
+        sqlx::query(
+            "UPDATE membership_seat_source_claim SET state = 'revoked', closed_at = CAST($2 AS TIMESTAMPTZ), close_reason = 'membership_purchase_refunded', updated_at = CAST($2 AS TIMESTAMPTZ) WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $3 AND assignment_id = CAST($4 AS TEXT) AND state = 'active'"
+        ).bind(subject.tenant_id).bind(&now).bind(subscription_id).bind(&seat_id).execute(&mut **tx).await
+        .map_err(|error| crate::postgres::store_error("failed to close refunded membership seat claims", error))?;
     }
     sqlx::query(
         "UPDATE membership_period SET status = 'cancelled', updated_at = CAST($2 AS TIMESTAMPTZ) WHERE tenant_id = CAST($1 AS TEXT) AND id = $3"
@@ -792,7 +810,6 @@ async fn restore_previous_subscription(
         SET plan_id = p.plan_id, plan_version_id = p.plan_version_id, package_id = p.package_id,
             current_period_id = p.current_period_id, source_order_id = p.source_order_id,
             starts_at = p.starts_at, expires_at = p.expires_at, category = p.category,
-            seats_purchased = p.seats_purchased, seats_used = p.seats_used,
             seat_policy = p.seat_policy, auto_assign_seat = p.auto_assign_seat,
             grace_until = p.grace_until,
             status = CASE WHEN p.expires_at <= CAST($2 AS TIMESTAMPTZ) THEN 'expired' ELSE p.status END,
@@ -814,6 +831,29 @@ async fn restore_previous_subscription(
             "UPDATE membership_period SET status = CASE WHEN ends_at <= CAST($2 AS TIMESTAMPTZ) THEN 'expired' ELSE 'active' END, updated_at = CAST($2 AS TIMESTAMPTZ) WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $3 AND id = $4"
         ).bind(subject.tenant_id).bind(&now).bind(subscription_id).bind(restored_period_id).execute(&mut **tx).await
         .map_err(|error| crate::postgres::store_error("failed to restore previous membership period", error))?;
+    }
+    // A refunded renewal returns the subscription to its previous term. The
+    // licensed seat total and occupied counter are deliberately NOT copied from
+    // the snapshot: a later `add_seats` order or seat assignment must not be
+    // overwritten by an older projection. If the restored previous term is
+    // already expired, suspended seat placeholders replace active assignments
+    // so an inactive subscription never leaves usable active seats behind.
+    let restored = sqlx::query(
+        "SELECT status, subject_type FROM membership_subscription WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($2 AS TEXT)",
+    )
+    .bind(subject.tenant_id)
+    .bind(subscription_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| crate::postgres::store_error("failed to load restored subscription lifecycle", error))?;
+    if string_cell(&restored, "subject_type") == "organization"
+        && !matches!(
+            string_cell(&restored, "status").as_str(),
+            "active" | "grace_period" | "pending_activation"
+        )
+    {
+        let ids = vec![subscription_id.to_owned()];
+        crate::postgres::suspend_active_team_seats(tx, &ids, &now).await?;
     }
     Ok(())
 }

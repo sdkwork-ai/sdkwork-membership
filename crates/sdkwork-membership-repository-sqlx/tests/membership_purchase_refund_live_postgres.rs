@@ -2,10 +2,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sdkwork_contract_service::CommerceServiceErrorKind;
+use sdkwork_account_repository_sqlx::PostgresCommerceAccountStore;
+use sdkwork_account_service::GrantTokenBankLotCommand;
+use sdkwork_contract_service::{CommerceMoney, CommerceRequestHash, CommerceServiceErrorKind};
 use sdkwork_membership_repository_sqlx::{
-    AppMembershipSubject, CompensateMembershipPurchaseCommand, MembershipPurchaseRefundPort,
-    PostgresCommerceMembershipStore,
+    process_due_team_credit_postings, AppMembershipSubject, CompensateMembershipPurchaseCommand,
+    MembershipPurchaseRefundPort, PostgresCommerceMembershipStore,
 };
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{postgres::PgConnectOptions, PgPool};
@@ -45,6 +47,54 @@ async fn test_pool() -> PgPool {
     .execute(&pool)
     .await
     .expect("apply membership refund migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0014_membership_team_seat_suspension.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat suspension migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0015_membership_team_seat_claims.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat claims migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0017_membership_team_term.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team term migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0018_membership_team_credit_issuance.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team credit issuance migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0019_membership_team_seat_shrink.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat shrink migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0021_membership_team_seat_first_source.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat first source migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0022_membership_bulk_release_idempotency_and_refund_credit_cap.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply bulk release and refund credit cap migration");
+    sqlx::raw_sql(include_str!(
+        "../../../../sdkwork-account/database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline for the refund-credit account cap port");
     admin.close().await;
     pool
 }
@@ -475,4 +525,239 @@ async fn refund_rejects_legacy_orders_without_fulfillment_evidence() {
         .await
         .expect_err("missing snapshot");
     assert_eq!(error.kind(), &CommerceServiceErrorKind::InvalidState);
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup() {
+    let pool = test_pool().await;
+    let order_id = "team-refund-credit";
+    fixture(&pool, order_id, "purchase", 2).await;
+    let tenant = "910001";
+    let organization = "910002";
+    let subscription_id = format!("subscription-{order_id}");
+    let period_id = format!("period-{order_id}");
+    sqlx::query(
+        "UPDATE membership_subscription
+         SET subject_type = 'organization', subject_id = $2
+         WHERE id = $1",
+    )
+    .bind(&subscription_id)
+    .bind(organization)
+    .execute(&pool)
+    .await
+    .expect("turn the fixture subscription into a team subscription");
+
+    let now = chrono::Utc::now();
+    let cycle_start = (now - chrono::Duration::days(1)).to_rfc3339();
+    let cycle_end = (now + chrono::Duration::days(1)).to_rfc3339();
+    let expires_at = (now + chrono::Duration::days(10)).to_rfc3339();
+    let now_text = now.to_rfc3339();
+    let cycle_id = format!("cycle-{order_id}");
+    let cycle_key = "2026-12";
+    let source_id = format!("{subscription_id}:{cycle_key}");
+    sqlx::query(
+        "INSERT INTO membership_team_credit_cycle
+            (id, tenant_id, organization_id, subscription_id, period_id, cycle_key,
+             cycle_start, cycle_end, anchor_at, timezone, seats_basis,
+             monthly_rate_per_seat, base_credit_amount, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, CAST($7 AS TIMESTAMPTZ),
+                 CAST($8 AS TIMESTAMPTZ), CAST($7 AS TIMESTAMPTZ), 'UTC', 2, 1000,
+                 2000, 'active', CAST($9 AS TIMESTAMPTZ), CAST($9 AS TIMESTAMPTZ))",
+    )
+    .bind(&cycle_id)
+    .bind(tenant)
+    .bind(organization)
+    .bind(&subscription_id)
+    .bind(&period_id)
+    .bind(cycle_key)
+    .bind(&cycle_start)
+    .bind(&cycle_end)
+    .bind(&now_text)
+    .execute(&pool)
+    .await
+    .expect("seed the team credit cycle");
+    sqlx::query(
+        "INSERT INTO membership_team_credit_posting
+            (id, tenant_id, organization_id, account_organization_id, subscription_id,
+             cycle_id, cycle_key, posting_key, posting_ref, kind, source_order_id,
+             amount, expires_at, status, attempts, next_attempt_at, created_at, updated_at)
+         VALUES ($1, $2, $3, 910002, $4, $5, $6, $7, $8, 'monthly_base', NULL,
+                 2000, CAST($9 AS TIMESTAMPTZ), 'posted', 0, CAST($10 AS TIMESTAMPTZ),
+                 CAST($10 AS TIMESTAMPTZ), CAST($10 AS TIMESTAMPTZ))",
+    )
+    .bind(format!("posting-{order_id}"))
+    .bind(tenant)
+    .bind(organization)
+    .bind(&subscription_id)
+    .bind(&cycle_id)
+    .bind(cycle_key)
+    .bind(format!("posting-key-{order_id}"))
+    .bind(format!("posting-ref-{order_id}"))
+    .bind(&expires_at)
+    .bind(&now_text)
+    .execute(&pool)
+    .await
+    .expect("seed the posted team credit obligation");
+
+    let account_store = PostgresCommerceAccountStore::new(pool.clone());
+    let team_lot = account_store
+        .grant_token_bank_lot(
+            GrantTokenBankLotCommand::new(
+                tenant,
+                Some(organization),
+                "",
+                organization,
+                CommerceMoney::new("2000").expect("team credit amount"),
+                "team_seat_credit",
+                &source_id,
+                "refund-team-credit-posting",
+                Some(&expires_at),
+                "refund-team-credit-tx",
+                "refund-team-credit-req",
+                "refund-team-credit-idem",
+            )
+            .expect("team lot grant command")
+            .with_cap_eligible(true)
+            .with_account_subject("ORGANIZATION", "GENERAL"),
+            CommerceRequestHash::new(&sdkwork_utils_rust::sha256_hash(
+                b"refund-team-credit-team-lot",
+            ))
+            .expect("team lot hash"),
+        )
+        .await
+        .expect("grant the real team seat-credit lot");
+    assert_eq!(team_lot.lot.remaining_amount, "2000");
+    let topup_lot = account_store
+        .grant_token_bank_lot(
+            GrantTokenBankLotCommand::new(
+                tenant,
+                Some(organization),
+                "",
+                organization,
+                CommerceMoney::new("700").expect("topup amount"),
+                "paid_token_bank_topup",
+                "topup:refund-team",
+                "refund-team-topup-posting",
+                None,
+                "refund-team-topup-tx",
+                "refund-team-topup-req",
+                "refund-team-topup-idem",
+            )
+            .expect("topup grant command")
+            .with_cap_eligible(true)
+            .with_account_subject("ORGANIZATION", "GENERAL"),
+            CommerceRequestHash::new(&sdkwork_utils_rust::sha256_hash(
+                b"refund-team-credit-topup",
+            ))
+            .expect("topup hash"),
+        )
+        .await
+        .expect("grant the paid topup into the same team wallet");
+    assert_eq!(topup_lot.lot.remaining_amount, "700");
+
+    let store = PostgresCommerceMembershipStore::new(pool.clone());
+    let command = refund_command(order_id);
+    let refunded = store
+        .compensate_paid_purchase(command.clone())
+        .await
+        .expect("refund the team subscription");
+    assert!(!refunded.replayed);
+    let cap: (i64, String, String, Option<String>, String) = sqlx::query_as(
+        "SELECT target_remaining_amount, source_type, source_id, refund_receipt_id, status
+         FROM membership_team_credit_cap_posting
+         WHERE tenant_id = $1 AND subscription_id = $2",
+    )
+    .bind(tenant)
+    .bind(&subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("queued refund clawback obligation");
+    assert_eq!(cap.0, 0);
+    assert_eq!(cap.1, "team_seat_credit");
+    assert_eq!(cap.2, source_id);
+    assert!(cap.3.is_some());
+    assert_eq!(cap.4, "pending");
+
+    let replay = store
+        .compensate_paid_purchase(command.clone())
+        .await
+        .expect("refund replay");
+    assert!(replay.replayed);
+    let cap_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM membership_team_credit_cap_posting
+         WHERE tenant_id = $1 AND subscription_id = $2",
+    )
+    .bind(tenant)
+    .bind(&subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("refund replay cap count");
+    assert_eq!(1, cap_count, "refund replay must not enqueue a second cap");
+
+    let process_at = chrono::Utc::now().to_rfc3339();
+    let processed = process_due_team_credit_postings(&pool, &account_store, &process_at, 10)
+        .await
+        .expect("apply the refund clawback through the real account cap port");
+    assert_eq!(1, processed.credit_caps_posted);
+    let (granted, remaining): (i64, i64) = sqlx::query_as(
+        "SELECT granted_amount, remaining_amount FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .expect("team credit lot after refund cap");
+    assert_eq!(
+        (granted, remaining),
+        (2000, 0),
+        "unspent team Credits are forfeited without rewriting the original grant"
+    );
+    let topup: (i64, i64) = sqlx::query_as(
+        "SELECT granted_amount, remaining_amount FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'paid_token_bank_topup'",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .expect("paid topup lot after refund cap");
+    assert_eq!(
+        topup,
+        (700, 700),
+        "the paid topup source is not part of the team seat-credit clawback"
+    );
+    let available: i64 = sqlx::query_scalar(
+        "SELECT CAST(available_amount AS BIGINT) FROM acct_account
+         WHERE tenant_id = $1 AND organization_id = $2 AND asset_code = 'token_bank'",
+    )
+    .bind(tenant)
+    .bind(organization.parse::<i64>().expect("numeric organization"))
+    .fetch_one(&pool)
+    .await
+    .expect("team wallet aggregate after refund cap");
+    assert_eq!(700, available, "only the paid topup remains spendable");
+    let forfeit_ledger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM acct_ledger_entry
+         WHERE tenant_id = $1 AND business_type = 'token_bank_cap_forfeit'",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .expect("count refund forfeit ledger entries");
+    assert_eq!(1, forfeit_ledger_count);
+
+    let replay_at = chrono::Utc::now().to_rfc3339();
+    let after_replay = process_due_team_credit_postings(&pool, &account_store, &replay_at, 10)
+        .await
+        .expect("second credit processing pass after refund");
+    assert_eq!(0, after_replay.credit_caps_posted);
+    let forfeit_ledger_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM acct_ledger_entry
+         WHERE tenant_id = $1 AND business_type = 'token_bank_cap_forfeit'",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .expect("count refund forfeit ledger entries after replay");
+    assert_eq!(forfeit_ledger_count, forfeit_ledger_after);
 }

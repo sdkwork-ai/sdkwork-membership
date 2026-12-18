@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.organization-global-fallback",
+  "authority": {
+    "spec": "../../sdkwork-specs/API_SPEC.md",
+    "section": "10.4.2"
+  },
+  "declarations": [
+    {
+      "domain": "base-data",
+      "readOnly": true,
+      "operations": [
+        "plans.list",
+        "packages.list",
+        "packages.retrieve",
+        "packageGroups.list",
+        "packageGroups.retrieve",
+        "packageGroups.packages.list",
+        "purchases.create",
+        "purchases.renew",
+        "purchases.upgrade",
+        "infrastructure.sql.membership.load_membership_packages",
+        "infrastructure.sql.membership.load_membership_package_by_id",
+        "infrastructure.sql.membership.load_membership_plan_by_rank",
+        "infrastructure.sql.membership.load_benefits_page",
+        "infrastructure.sql.membership.load_plans_page",
+        "infrastructure.sql.membership.load_package_groups_page",
+        "infrastructure.sql.membership.load_package_group_by_id",
+        "infrastructure.sql.membership.validate_coupon_package"
+      ],
+      "resources": [
+        "membership_plan",
+        "membership_plan_version",
+        "membership_plan_benefit",
+        "membership_plan_qualification",
+        "membership_benefit_definition",
+        "membership_qualification_definition",
+        "membership_package",
+        "membership_package_group"
+      ],
+      "sources": [
+        "crates/sdkwork-membership-repository-sqlx/src/postgres.rs"
+      ],
+      "fallbackRule": "Read-only membership plan/package/package-group product catalog fallback only. The catalog rows seeded or administered at the verified tenant's tenant-global organization_id = '0' lane are shared product-catalog reference data: an ORGANIZATION login reads its own organization's catalog rows plus the verified tenant's tenant-global organization_id = '0' catalog row; a TENANT login (resolved scope '0') reads the tenant-global catalog row only. The verified tenant predicate stays bound on tenant-owned rows; the package-by-id lookup keeps the platform default-catalog tenant/organization tier (the platform-owned catalog used when a tenant/org has no own catalog row) as the final read-only catalog tier and returns one highest-specificity row. This fallback covers only the plan/package/package-group catalog definitions and the package-to-plan benefit/qualification definitions joined to them. Membership subscriptions, periods, entitlements, grants, points accounts/ledgers, quotas, daily rewards, privilege usage, seat assignments, coupons/redemption business records, and every write path (create/update/delete/publish/apply/revoke) bind the resolved organization exactly and never use this fallback."
+    }
+  ]
+}

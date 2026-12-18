@@ -53,6 +53,42 @@ async fn test_pool() -> PgPool {
     .execute(&pool)
     .await
     .expect("apply membership coupon revoke migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0014_membership_team_seat_suspension.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat suspension migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0015_membership_team_seat_claims.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat claims migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0017_membership_team_term.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team term migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0018_membership_team_credit_issuance.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team credit issuance migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0019_membership_team_seat_shrink.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat shrink migration");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0021_membership_team_seat_first_source.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply team seat first source migration");
     admin.close().await;
     pool
 }

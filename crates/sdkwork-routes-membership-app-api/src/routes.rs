@@ -1,12 +1,16 @@
-use crate::router::app_membership_router_with_postgres_pool;
+use crate::router::app_membership_router_with_store;
 use axum::Router;
+use sdkwork_membership_repository_sqlx::SnowflakeMembershipEntityIdGenerator;
 use sdkwork_membership_service_host::MembershipServiceHost;
 use std::sync::Arc;
 
 use crate::web_bootstrap::wrap_router_with_web_framework_from_env;
 
 pub fn build_membership_app_router(host: Arc<MembershipServiceHost>) -> Router {
-    app_membership_router_with_postgres_pool(host.postgres_pool().clone())
+    app_membership_router_with_store(
+        Arc::new(host.membership_store()),
+        Arc::new(SnowflakeMembershipEntityIdGenerator::default()),
+    )
 }
 
 pub async fn build_membership_app_router_with_framework(

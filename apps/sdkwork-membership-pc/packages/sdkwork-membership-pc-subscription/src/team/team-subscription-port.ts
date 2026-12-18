@@ -647,26 +647,43 @@ export function hasSdkworkTeamOrganizationScope(
  * @param port - the host port owning every read.
  * @param preloadedMemberships - own memberships the surface already fetched for
  * the organization selector, so the snapshot does not read them twice.
+ * @param options - roster opt-in. The seat ledger and the IAM roster walk only
+ * happen when `includeSeatRoster` is explicitly true.
  * @returns the composed view state the surface renders.
  */
+export interface SdkworkTeamSnapshotOptions {
+  /**
+   * Explicit opt-in for `teamSeats.list` and the IAM roster walk.
+   *
+   * Omitted or false makes the snapshot skip both reads: a host without a seat
+   * read or manage grant keeps the subscription summary and plan cards without
+   * ever loading the seat directory.
+   */
+  readonly includeSeatRoster?: boolean;
+}
+
 export async function loadSdkworkTeamSnapshot(
   port: SdkworkTeamSubscriptionPort,
   preloadedMemberships?: readonly SdkworkTeamOwnMembership[],
+  options: SdkworkTeamSnapshotOptions = {},
 ): Promise<SdkworkTeamSnapshot> {
+  const includeSeatRoster = options.includeSeatRoster === true;
   const overview = await port.getOverview();
   const [ownMemberships, allSeatAssignments] = await Promise.all([
     preloadedMemberships === undefined
       ? port.listOwnMemberships()
       : Promise.resolve(preloadedMemberships),
-    port.listSeatAssignments(TEAM_SEAT_PAGE_SIZE * TEAM_SEAT_MAX_PAGES).catch((error: unknown) => {
-      // A session without an organization scope has no seat ledger yet: the
-      // no-org and unbound states are normal answers, so an empty seat list is
-      // expected there instead of failing the whole surface.
-      if (!hasSdkworkTeamOrganizationScope(overview)) {
-        return [] as SdkworkTeamSeatAssignment[];
-      }
-      throw error;
-    }),
+    includeSeatRoster
+      ? port.listSeatAssignments(TEAM_SEAT_PAGE_SIZE * TEAM_SEAT_MAX_PAGES).catch((error: unknown) => {
+        // A session without an organization scope has no seat ledger yet: the
+        // no-org and unbound states are normal answers, so an empty seat list
+        // is expected there instead of failing the whole surface.
+        if (!hasSdkworkTeamOrganizationScope(overview)) {
+          return [] as SdkworkTeamSeatAssignment[];
+        }
+        throw error;
+      })
+      : Promise.resolve([] as readonly SdkworkTeamSeatAssignment[]),
   ]);
 
   if (!hasSdkworkTeamOrganizationScope(overview)) {
@@ -690,6 +707,20 @@ export async function loadSdkworkTeamSnapshot(
     ownMemberships,
     overview.organizationId,
   );
+  if (!includeSeatRoster) {
+    // The host has not opted in to the seat directory (or grants no seat read
+    // or manage permission). Compose the summary facts only; neither the seat
+    // ledger nor the IAM roster is read.
+    const composition = composeTeamSeatComposition({
+      membersTotal: 0,
+      organizationId,
+      overview,
+      roster: [],
+      seatAssignments: [],
+      viewerRole: resolveTeamViewerRole(ownMemberships, organizationId),
+    });
+    return { composition, overview, seatAssignments: [] };
+  }
   const seatLimit = readTeamSeatLimit(overview);
   const seatAssignments = allSeatAssignments.slice(0, seatLimit);
   const [roster, organizationName] = await Promise.all([

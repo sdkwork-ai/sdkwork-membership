@@ -34,4 +34,6 @@ export interface AppMembershipPackageItem {
   recommended: boolean;
   tags: string[];
   category: MembershipCategory;
+  /** Read-only catalog projection of the plan visibility (preset in SDK types); returns false when the parent plan is hidden. Not a selectable visibility query. */
+  isVisibleOnStorefront?: boolean;
 }

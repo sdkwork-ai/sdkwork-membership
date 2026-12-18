@@ -355,9 +355,11 @@ export function SdkworkTeamSeatDirectory({
                   <th className="px-2 py-2.5 font-semibold" scope="col">
                     {copy("token_plan.team.seat_no", "坐席")}
                   </th>
-                  <th className="px-2 py-2.5 text-right font-semibold" scope="col">
-                    {copy("token_plan.team.manage_seats", "管理坐席")}
-                  </th>
+                  {canManageSeats ? (
+                    <th className="px-2 py-2.5 text-right font-semibold" scope="col">
+                      {copy("token_plan.team.manage_seats", "管理坐席")}
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -401,35 +403,37 @@ export function SdkworkTeamSeatDirectory({
                           </span>
                         )}
                       </td>
-                      <td className="px-2 py-3">
-                        <div className="flex justify-end">
-                          {isAssigned ? (
-                            <Button
-                              disabled={isPending}
-                              loading={isPending}
-                              onClick={() => { setRevokeTarget(row) }}
-                              size="sm"
-                              type="button"
-                              variant="ghost"
-                            >
-                              <UserMinus aria-hidden="true" className="h-3.5 w-3.5" />
-                              {copy("token_plan.team.revoke_seat", "回收")}
-                            </Button>
-                          ) : (
-                            <Button
-                              disabled={assignDisabled}
-                              loading={isPending}
-                              onClick={() => { handleAssign(row) }}
-                              size="sm"
-                              type="button"
-                              variant="secondary"
-                            >
-                              <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
-                              {copy("token_plan.team.assign_seat", "分配坐席")}
-                            </Button>
-                          )}
-                        </div>
-                      </td>
+                      {canManageSeats ? (
+                        <td className="px-2 py-3">
+                          <div className="flex justify-end">
+                            {isAssigned ? (
+                              <Button
+                                disabled={isPending}
+                                loading={isPending}
+                                onClick={() => { setRevokeTarget(row) }}
+                                size="sm"
+                                type="button"
+                                variant="ghost"
+                              >
+                                <UserMinus aria-hidden="true" className="h-3.5 w-3.5" />
+                                {copy("token_plan.team.revoke_seat", "回收")}
+                              </Button>
+                            ) : (
+                              <Button
+                                disabled={assignDisabled}
+                                loading={isPending}
+                                onClick={() => { handleAssign(row) }}
+                                size="sm"
+                                type="button"
+                                variant="secondary"
+                              >
+                                <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                                {copy("token_plan.team.assign_seat", "分配坐席")}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

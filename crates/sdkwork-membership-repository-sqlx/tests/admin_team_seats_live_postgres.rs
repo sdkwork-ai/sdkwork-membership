@@ -17,9 +17,10 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use sdkwork_contract_service::CommerceServiceErrorKind;
 use sdkwork_iam_directory_repository_sqlx::{
     IamDirectoryError, IamDirectoryFuture, IamOrganizationDirectory, IamOrganizationMemberQuery,
-    IamOrganizationMemberRecord, IamOrganizationRecord,
+    IamOrganizationMemberRecord, IamOrganizationRecord, ManagementScope, ManagementScopeDecision,
 };
 use sdkwork_membership_repository_sqlx::{
     AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand, AdminMembershipStore,
@@ -177,6 +178,38 @@ impl IamOrganizationDirectory for FakeDirectory {
         let allowed = user_id == "1";
         Box::pin(async move { Ok(allowed) })
     }
+
+    fn resolve_organization_management_scope<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        actor_user_id: &'a str,
+        _capability: &'a str,
+    ) -> IamDirectoryFuture<'a, ManagementScopeDecision> {
+        let allowed = actor_user_id == "1";
+        Box::pin(async move {
+            Ok(if allowed {
+                ManagementScopeDecision::Allowed(ManagementScope::AllOrganization)
+            } else {
+                ManagementScopeDecision::Denied
+            })
+        })
+    }
+
+    fn filter_organization_member_ids_in_management_scope<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        _scope: &'a ManagementScope,
+        candidate_user_ids: &'a [String],
+    ) -> IamDirectoryFuture<'a, Vec<String>> {
+        let active: Vec<String> = candidate_user_ids
+            .iter()
+            .filter(|user_id| self.active(user_id))
+            .cloned()
+            .collect();
+        Box::pin(async move { Ok(active) })
+    }
 }
 
 async fn isolated_store(members: &[&str]) -> (PgPool, PostgresCommerceMembershipStore) {
@@ -208,6 +241,22 @@ async fn isolated_store(members: &[&str]) -> (PgPool, PostgresCommerceMembership
         include_str!("../../../database/migrations/postgres/0004_membership_team_seats.up.sql"),
         include_str!(
             "../../../database/migrations/postgres/0005_membership_team_organization_binding.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0014_membership_team_seat_suspension.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0015_membership_team_seat_claims.up.sql"
+        ),
+        include_str!("../../../database/migrations/postgres/0017_membership_team_term.up.sql"),
+        include_str!(
+            "../../../database/migrations/postgres/0018_membership_team_credit_issuance.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0019_membership_team_seat_shrink.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0021_membership_team_seat_first_source.up.sql"
         ),
     ] {
         sqlx::raw_sql(migration)
@@ -294,6 +343,8 @@ async fn admin_seat_lifecycle_respects_capacity_and_membership() {
             subject: operator(),
             organization_id: ORGANIZATION.to_owned(),
             q: None,
+            source: None,
+            state: None,
             page: Some(1),
             page_size: Some(20),
         })
@@ -320,6 +371,8 @@ async fn admin_seat_lifecycle_respects_capacity_and_membership() {
             subject: operator(),
             organization_id: ORGANIZATION.to_owned(),
             q: None,
+            source: None,
+            state: None,
             page: Some(1),
             page_size: Some(20),
         })
@@ -327,7 +380,9 @@ async fn admin_seat_lifecycle_respects_capacity_and_membership() {
         .expect("list admin seats after assignment");
     assert_eq!(2, page.items.len());
     let seat_numbers: Vec<i64> = page.items.iter().map(|item| item.seat_no).collect();
-    assert_eq!(vec![1, 2], seat_numbers);
+    // Seats default to newest-first (created_at DESC, id DESC), not seat_no.
+    // Both rows share the requested timestamp, so the higher id leads.
+    assert_eq!(vec![2, 1], seat_numbers);
 
     // Strict policy: the third member cannot receive a seat.
     let over_capacity = store
@@ -395,18 +450,15 @@ async fn admin_seat_policy_switch_to_strict_refuses_overflow() {
     let (pool, store) = isolated_store(&["2", "3", "4"]).await;
     seed_team_subscription(&pool, "sub-admin-policy", ORGANIZATION, 1, "flex_overflow").await;
 
-    // flex_overflow lets an organization exceed purchased capacity.
-    for user_id in ["2", "3"] {
-        store
-            .assign_admin_team_seat(AdminAssignTeamSeatCommand {
-                subject: operator(),
-                organization_id: ORGANIZATION.to_owned(),
-                target_user_id: user_id.to_owned(),
-                requested_at: "2026-02-01T00:00:00Z".to_owned(),
-            })
-            .await
-            .expect("flex_overflow allows overflow");
-    }
+    // A legacy overflow row can already carry more assignments than its
+    // purchased seats. Switching it to strict still refuses that state.
+    sqlx::query(
+        "UPDATE membership_subscription SET seats_used = 2
+          WHERE id = 'sub-admin-policy'",
+    )
+    .execute(&pool)
+    .await
+    .expect("prepare legacy overflow counters");
 
     let error = store
         .update_admin_team_seat_policy(AdminUpdateTeamSeatPolicyCommand {
@@ -418,6 +470,58 @@ async fn admin_seat_policy_switch_to_strict_refuses_overflow() {
         })
         .await
         .expect_err("switching to strict while over capacity must be refused");
+    assert!(
+        error.message().contains("seat_capacity_exceeded"),
+        "unexpected error: {}",
+        error.message()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a local PostgreSQL database with the membership schema migrated"]
+async fn admin_policy_update_cannot_enable_flex_overflow_and_legacy_rows_never_overflow() {
+    let (pool, store) = isolated_store(&["2", "3"]).await;
+    seed_team_subscription(&pool, "sub-admin-flex", ORGANIZATION, 1, "strict").await;
+
+    let error = store
+        .update_admin_team_seat_policy(AdminUpdateTeamSeatPolicyCommand {
+            subject: operator(),
+            organization_id: ORGANIZATION.to_owned(),
+            seat_policy: "flex_overflow".to_owned(),
+            auto_assign_seat: true,
+            requested_at: "2026-02-01T00:00:00Z".to_owned(),
+        })
+        .await
+        .expect_err("a policy update must not enable flex_overflow");
+    assert_eq!(error.kind(), &CommerceServiceErrorKind::Validation);
+    assert!(error.message().contains("invalid_seat_policy"));
+
+    // Even a legacy flex_overflow row now stops at seats_purchased.
+    sqlx::query(
+        "UPDATE membership_subscription SET seat_policy = 'flex_overflow'
+          WHERE id = 'sub-admin-flex'",
+    )
+    .execute(&pool)
+    .await
+    .expect("set legacy flex_overflow policy");
+    store
+        .assign_admin_team_seat(AdminAssignTeamSeatCommand {
+            subject: operator(),
+            organization_id: ORGANIZATION.to_owned(),
+            target_user_id: "2".to_owned(),
+            requested_at: "2026-02-01T00:00:00Z".to_owned(),
+        })
+        .await
+        .expect("the first seat fits the purchased capacity");
+    let error = store
+        .assign_admin_team_seat(AdminAssignTeamSeatCommand {
+            subject: operator(),
+            organization_id: ORGANIZATION.to_owned(),
+            target_user_id: "3".to_owned(),
+            requested_at: "2026-02-01T00:00:05Z".to_owned(),
+        })
+        .await
+        .expect_err("legacy flex_overflow must not permit an extra seat");
     assert!(
         error.message().contains("seat_capacity_exceeded"),
         "unexpected error: {}",
@@ -447,6 +551,8 @@ async fn admin_seat_view_is_scoped_to_the_requested_organization() {
             subject: operator(),
             organization_id: ORGANIZATION.to_owned(),
             q: None,
+            source: None,
+            state: None,
             page: Some(1),
             page_size: Some(20),
         })
@@ -460,6 +566,8 @@ async fn admin_seat_view_is_scoped_to_the_requested_organization() {
             subject: operator(),
             organization_id: OTHER_ORGANIZATION.to_owned(),
             q: None,
+            source: None,
+            state: None,
             page: Some(1),
             page_size: Some(20),
         })
@@ -500,6 +608,22 @@ async fn admin_reconcile_revokes_departed_members() {
         include_str!("../../../database/migrations/postgres/0004_membership_team_seats.up.sql"),
         include_str!(
             "../../../database/migrations/postgres/0005_membership_team_organization_binding.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0014_membership_team_seat_suspension.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0015_membership_team_seat_claims.up.sql"
+        ),
+        include_str!("../../../database/migrations/postgres/0017_membership_team_term.up.sql"),
+        include_str!(
+            "../../../database/migrations/postgres/0018_membership_team_credit_issuance.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0019_membership_team_seat_shrink.up.sql"
+        ),
+        include_str!(
+            "../../../database/migrations/postgres/0021_membership_team_seat_first_source.up.sql"
         ),
     ] {
         sqlx::raw_sql(migration)
@@ -595,6 +719,8 @@ async fn admin_seat_allocation_fills_free_seats_and_stops_at_capacity() {
             subject: operator(),
             organization_id: ORGANIZATION.to_owned(),
             q: None,
+            source: None,
+            state: None,
             page: Some(1),
             page_size: Some(20),
         })

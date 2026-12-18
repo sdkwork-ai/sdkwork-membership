@@ -3,7 +3,7 @@
 //! Handlers receive the canonical `WebRequestContext` injected by the
 //! `sdkwork-web-framework` interceptor chain and emit responses through the
 //! standard `SdkWorkApiResponse` / `application/problem+json` envelopes defined
-//! in `API_SPEC.md` §15–§16. No handler hand-builds a wire envelope.
+//! in `API_SPEC.md` 搂15鈥撀?6. No handler hand-builds a wire envelope.
 
 use std::sync::Arc;
 
@@ -25,13 +25,19 @@ use sdkwork_membership_repository_sqlx::shared::{
     current_timestamp_string, normalize_optional_text,
 };
 use sdkwork_membership_repository_sqlx::{
-    is_valid_membership_audience, is_valid_membership_category, is_valid_membership_seat_policy,
-    AllocateTeamSeatsCommand, AppMembershipEntityIdGenerator, AppMembershipListQuery,
-    AppMembershipPointsHistoryQuery, AppMembershipPurchaseOutcome, AppMembershipResult,
-    AppMembershipStore, AppMembershipSubject, AppMembershipTeamScope, AssignTeamSeatCommand,
-    BindTeamSubscriptionCommand, FeatureAccessCheckQuery, PostgresCommerceMembershipStore,
-    ReconcileTeamSeatsCommand, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
-    TeamSeatsQuery, TeamSubscriptionQuery, UpdateTeamSeatPolicyCommand,
+    is_valid_membership_audience, is_valid_membership_category,
+    is_valid_membership_seat_policy_update, AddTeamSeatBlacklistCommand, AllocateTeamSeatsCommand,
+    AppMembershipEntityIdGenerator, AppMembershipListQuery, AppMembershipPointsHistoryQuery,
+    AppMembershipPurchaseOutcome, AppMembershipResult, AppMembershipStore, AppMembershipSubject,
+    AppMembershipTeamScope, AssignTeamSeatCommand, BindTeamSubscriptionCommand,
+    BulkReleaseTeamSeatsCommand, CreateTeamSeatPolicyCommand, DeleteTeamSeatPolicyCommand,
+    ExportTeamSeatsQuery, FeatureAccessCheckQuery, ListTeamSeatAuditQuery,
+    ListTeamSeatBlacklistQuery, ListTeamSeatPoliciesQuery, ListTeamSeatUnmetQuery,
+    PostgresCommerceMembershipStore, ReconcileTeamSeatsCommand,
+    RemoveTeamSeatBlacklistCommand, RevokeTeamSeatCommand, SubmitMembershipPurchaseCommand,
+    TeamSeatDetailQuery, TeamSeatsQuery, TeamSubscriptionQuery, TeamSubscriptionShrinkCommand,
+    TeamSubscriptionShrinkFuturePeriod, TriggerTeamSeatLoginCommand,
+    UpdateTeamSeatPolicyAllocationCommand, UpdateTeamSeatPolicyCommand,
 };
 use sdkwork_web_core::WebRequestContext;
 
@@ -110,9 +116,39 @@ struct MembershipAudienceQuery {
 /// an IAM roster concern and is never forwarded here.
 #[derive(Debug, Deserialize)]
 struct TeamSeatsListQuery {
+    q: Option<String>,
+    source: Option<String>,
+    state: Option<String>,
     page: Option<i64>,
     #[serde(rename = "page_size")]
     page_size: Option<i64>,
+}
+
+/// `POST /team/seats/export` body. Scope and actor are always server-resolved.
+#[derive(Debug, Deserialize)]
+struct TeamSeatExportRequest {
+    q: Option<String>,
+    state: Option<String>,
+    source: Option<String>,
+}
+
+/// `GET /team/seats/audit` query parameters.
+#[derive(Debug, Deserialize)]
+struct TeamSeatAuditListQuery {
+    page: Option<i64>,
+    #[serde(rename = "page_size")]
+    page_size: Option<i64>,
+}
+
+/// `POST /team/seats/bulk_release` body. Scope and actor are server-resolved.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatBulkReleaseRequest {
+    #[serde(default)]
+    user_ids: Vec<String>,
+    /// Idempotency key; `requestId` remains accepted as a legacy alias.
+    #[serde(rename = "idempotencyKey", alias = "requestId")]
+    request_id: Option<String>,
 }
 
 /// `POST /team/seats` body.
@@ -130,6 +166,68 @@ struct TeamSeatPolicyRequest {
     auto_assign_seat: bool,
 }
 
+/// `GET /team/seat-policies` query parameters.
+#[derive(Debug, Deserialize)]
+struct TeamSeatPoliciesListQuery {
+    page: Option<i64>,
+    #[serde(rename = "page_size")]
+    page_size: Option<i64>,
+}
+
+/// `POST /team/seat-policies` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatPolicyCreateRequest {
+    department_id: String,
+    allocation_type: String,
+}
+
+/// `PATCH /team/seat-policies/{policyId}` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatPolicyAllocationRequest {
+    allocation_type: String,
+}
+
+/// `DELETE /team/seat-policies/{policyId}` query. The caller must explicitly
+/// choose whether to release or keep the grants that lose this policy support.
+#[derive(Debug, Deserialize)]
+struct TeamSeatPolicyDeleteQuery {
+    keep_assigned: Option<bool>,
+}
+
+/// `GET /team/seat-policies/unmet` query parameters.
+#[derive(Debug, Deserialize)]
+struct TeamSeatUnmetListQuery {
+    policy_id: Option<String>,
+    page: Option<i64>,
+    #[serde(rename = "page_size")]
+    page_size: Option<i64>,
+}
+
+/// `GET /team/seat-blacklist` query parameters.
+#[derive(Debug, Deserialize)]
+struct TeamSeatBlacklistListQuery {
+    page: Option<i64>,
+    #[serde(rename = "page_size")]
+    page_size: Option<i64>,
+}
+
+/// `POST /team/seat-blacklist` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatBlacklistAddRequest {
+    user_id: String,
+    reason: Option<String>,
+}
+
+/// `POST /team/seats/login` body.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSeatLoginRequest {
+    user_id: String,
+}
+
 /// `POST /team/subscription/bind` body.
 ///
 /// The target organization is an explicit request field (unlike every other
@@ -140,6 +238,21 @@ struct TeamSeatPolicyRequest {
 #[serde(rename_all = "camelCase")]
 struct TeamOrganizationBindRequest {
     organization_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamSubscriptionShrinkRequest {
+    subscription_id: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    expected_version: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    target_seats: i64,
+    idempotency_key: String,
+    #[serde(default)]
+    handling_ref: Option<String>,
+    #[serde(default)]
+    future_periods: Vec<TeamSubscriptionShrinkFuturePeriod>,
 }
 
 /// Raw principal scope for the organization (team) endpoints.
@@ -381,8 +494,28 @@ fn app_membership_router_with_state(
             post(bind_team_subscription),
         )
         .route(
+            "/app/v3/api/memberships/team/subscription/shrink",
+            post(shrink_team_subscription),
+        )
+        .route(
             "/app/v3/api/memberships/team/seats",
             get(fetch_team_seats).post(create_team_seat),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/overview",
+            get(fetch_team_seat_overview),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/export",
+            post(export_team_seats),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/audit",
+            get(list_team_seat_audit),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/bulk_release",
+            post(bulk_release_team_seats),
         )
         .route(
             "/app/v3/api/memberships/team/seats/reconcile",
@@ -398,7 +531,35 @@ fn app_membership_router_with_state(
         )
         .route(
             "/app/v3/api/memberships/team/seats/{userId}",
-            delete(revoke_team_seat),
+            get(fetch_team_seat_detail).delete(revoke_team_seat),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seats/login",
+            post(trigger_team_seat_login),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_policies",
+            get(list_team_seat_policies).post(create_team_seat_policy),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_policies/unmet",
+            get(list_team_seat_unmet_candidates),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_policies/{policyId}",
+            patch(update_team_seat_policy_allocation).delete(delete_team_seat_policy),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_policies/{policyId}/delete",
+            post(delete_team_seat_policy_with_result),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_blacklist",
+            get(list_team_seat_blacklist).post(add_team_seat_blacklist),
+        )
+        .route(
+            "/app/v3/api/memberships/team/seat_blacklist/{userId}",
+            delete(remove_team_seat_blacklist),
         )
         .with_state(AppMembershipState {
             store,
@@ -451,13 +612,13 @@ async fn fetch_plans(
         async {
             let catalog_subject = resolve_catalog_subject(&ctx)?;
             let audience = resolve_catalog_audience(query.audience)?;
-    let list_query = list_query_with_category_and_status(
-        query.category,
-        audience,
-        query.page,
-        query.page_size,
-        query.cursor,
-    )?;
+            let list_query = list_query_with_category_and_status(
+                query.category,
+                audience,
+                query.page,
+                query.page_size,
+                query.cursor,
+            )?;
             let data = state
                 .store
                 .load_plans(Some(catalog_subject), list_query)
@@ -513,7 +674,6 @@ async fn fetch_package_groups(
                 query.page,
                 query.page_size,
                 query.cursor,
-
             )?;
             let data = state
                 .store
@@ -581,7 +741,6 @@ async fn fetch_package_group_packages(
                 query.page,
                 query.page_size,
                 query.cursor,
-
             )?;
             let data = state
                 .store
@@ -617,7 +776,6 @@ async fn fetch_packages(
                 query.page,
                 query.page_size,
                 query.cursor,
-
             )?;
             let data = state
                 .store
@@ -842,7 +1000,7 @@ async fn claim_daily_reward(
     )
 }
 
-/// 会员功能等级门槛校验：功能码解析所需等级（或显式指定），与实时会员状态比对。
+/// 浼氬憳鍔熻兘绛夌骇闂ㄦ鏍￠獙锛氬姛鑳界爜瑙ｆ瀽鎵€闇€绛夌骇锛堟垨鏄惧紡鎸囧畾锛夛紝涓庡疄鏃朵細鍛樼姸鎬佹瘮瀵广€?
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FeatureAccessCheckRequest {
@@ -963,7 +1121,7 @@ fn resolve_optional_membership_subject(ctx: &WebRequestContext) -> Option<AppMem
 /// Resolve the subject for **optional-credential catalog reads** (plans,
 /// packages, package_groups): these routes are `dual-token-or-anonymous`, so a
 /// signed-in principal keeps its own tenant while an anonymous visitor falls
-/// back to the platform public tenant. `user_id` is `0` — catalog scope only
+/// back to the platform public tenant. `user_id` is `0` 鈥?catalog scope only
 /// ever reads the tenant/organization pair. A resolved-but-invalid principal
 /// still fails closed.
 fn resolve_catalog_subject(ctx: &WebRequestContext) -> Result<AppMembershipSubject, ApiProblem> {
@@ -1059,15 +1217,16 @@ fn build_submit_purchase_command(
         duration_override: None,
         grace_days_override: None,
         seats_explicit: false,
+        team_term: None,
     })
 }
 
-// ── Organization (team) seat licensing ─────────────────────────────────────
+// 鈹€鈹€ Organization (team) seat licensing 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
 /// Resolve the raw principal scope required by the organization endpoints.
 ///
-/// `organization_id` is taken verbatim from the authenticated principal — the
-/// request never carries it as a header — and is used both as the IAM
+/// `organization_id` is taken verbatim from the authenticated principal 鈥?the
+/// request never carries it as a header 鈥?and is used both as the IAM
 /// organization id for the directory projection and as the team subscription
 /// `subject_id`.
 ///
@@ -1133,7 +1292,10 @@ fn map_team_service_error(error: CommerceServiceError) -> ApiProblem {
         .trim()
         .to_owned();
     match reason.as_str() {
-        "seat_management_forbidden" | "organization_scope_required" => {
+        "seat_management_forbidden"
+        | "organization_scope_required"
+        | "team_seat_shrink_organization_scope_required"
+        | "seat_audit_full_scope_required" => {
             ApiProblem::forbidden(message).with_reason(reason)
         }
         "team_subscription_inactive"
@@ -1142,13 +1304,33 @@ fn map_team_service_error(error: CommerceServiceError) -> ApiProblem {
         | "last_seat_owner_required"
         | "team_subscription_unbound"
         | "team_subscription_already_unbound"
-        | "team_organization_already_subscribed" => {
+        | "team_organization_already_subscribed"
+        | "seat_policy_department_exists"
+        | "seat_policy_ancestor_exists"
+        | "seat_blacklisted"
+        | "seat_auto_assigned"
+        | "seat_source_readonly"
+        | "team_seat_shrink_version_conflict"
+        | "team_seat_shrink_below_floor"
+        | "team_seat_shrink_future_periods_unsupported"
+        | "team_seat_shrink_idempotency_conflict"
+        | "team_term_price_unavailable"
+        | "enterprise_service_unavailable" => {
             ApiProblem::conflict(message).with_reason(reason)
         }
-        "seat_assignment_not_found" | "team_subscription_not_found" => {
-            ApiProblem::not_found(message).with_reason(reason)
-        }
-        "not_organization_member" => ApiProblem::bad_request(message).with_reason(reason),
+        "seat_assignment_not_found"
+        | "team_subscription_not_found"
+        | "seat_blacklist_entry_not_found"
+        | "seat_policy_not_found"
+        | "seat_login_policy_not_found" => ApiProblem::not_found(message).with_reason(reason),
+        "not_organization_member"
+        | "invalid_seat_policy"
+        | "invalid_seat_allocation_type"
+        | "seat_policy_department_invalid"
+        | "invalid_seat_filter"
+        | "invalid_bulk_release"
+        | "invalid_seat_export_filter"
+        | "team_seat_shrink_target_invalid" => ApiProblem::bad_request(message).with_reason(reason),
         _ => ApiProblem::from_service("membership team seat operation is unavailable", error),
     }
 }
@@ -1165,6 +1347,67 @@ async fn fetch_team_subscription(
                 .store
                 .load_team_subscription(TeamSubscriptionQuery {
                     scope: scope.into_scope(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(item_envelope(data))
+        }
+        .await,
+    )
+}
+
+/// Scoped commercial seat overview for restricted and full-organization
+/// administrators. It intentionally never returns organization-wide policy
+/// values; `teamSubscription.retrieve` remains the full subscription contract.
+async fn fetch_team_seat_overview(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let data = state
+                .store
+                .load_team_seat_overview(TeamSubscriptionQuery {
+                    scope: scope.into_scope(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(item_envelope(data))
+        }
+        .await,
+    )
+}
+
+/// Export the occupied commercial-team-seat roster within the caller's current
+/// IAM data scope. The export permission is independent from seat read/manage.
+async fn export_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSeatExportRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat export request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let data = state
+                .store
+                .export_team_seats(ExportTeamSeatsQuery {
+                    scope: scope.into_scope(),
+                    q: request.q,
+                    state: request.state,
+                    source: request.source,
                 })
                 .await
                 .map_err(map_team_service_error)?;
@@ -1228,6 +1471,45 @@ async fn bind_team_subscription(
     )
 }
 
+async fn shrink_team_subscription(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSubscriptionShrinkRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team subscription shrink request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?.into_scope();
+            state
+                .store
+                .shrink_team_subscription(TeamSubscriptionShrinkCommand {
+                    scope,
+                    subscription_id: request.subscription_id,
+                    expected_version: request.expected_version,
+                    target_seats: request.target_seats,
+                    idempotency_key: request.idempotency_key,
+                    accepted_at: current_timestamp_string(),
+                    handling_ref: request.handling_ref,
+                    future_periods: request.future_periods,
+                })
+                .await
+                .map_err(map_team_service_error)
+                .map(item_envelope)
+        }
+        .await,
+    )
+}
+
 async fn fetch_team_seats(
     ctx: WebRequestContext,
     State(state): State<AppMembershipState>,
@@ -1241,12 +1523,96 @@ async fn fetch_team_seats(
                 .store
                 .load_team_seats(TeamSeatsQuery {
                     scope: scope.into_scope(),
+                    q: query.q,
+                    source: query.source,
+                    state: query.state,
                     page: query.page,
                     page_size: query.page_size,
                 })
                 .await
                 .map_err(map_team_service_error)?;
             Ok(data)
+        }
+        .await,
+    )
+}
+
+async fn fetch_team_seat_detail(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Path(user_id): Path<String>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let detail = state
+                .store
+                .load_team_seat_detail(TeamSeatDetailQuery {
+                    scope: scope.into_scope(),
+                    target_user_id: user_id,
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(item_envelope(detail))
+        }
+        .await,
+    )
+}
+
+async fn bulk_release_team_seats(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSeatBulkReleaseRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat bulk release request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let result = state
+                .store
+                .bulk_release_team_seats(BulkReleaseTeamSeatsCommand {
+                    scope: scope.into_scope(),
+                    user_ids: request.user_ids,
+                    request_id: request.request_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(item_envelope(result))
+        }
+        .await,
+    )
+}
+
+async fn list_team_seat_audit(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Query(query): Query<TeamSeatAuditListQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            state
+                .store
+                .list_team_seat_audit(ListTeamSeatAuditQuery {
+                    scope: scope.into_scope(),
+                    page: query.page,
+                    page_size: query.page_size,
+                })
+                .await
+                .map_err(map_team_service_error)
         }
         .await,
     )
@@ -1298,7 +1664,7 @@ async fn create_team_seat(
 ///
 /// No request body: the organization scope comes from the authenticated
 /// principal and the removed members come from the IAM-owned directory port.
-/// Idempotent — a second call revokes 0 and returns the current counters.
+/// Idempotent 鈥?a second call revokes 0 and returns the current counters.
 async fn reconcile_team_seats(
     ctx: WebRequestContext,
     State(state): State<AppMembershipState>,
@@ -1397,9 +1763,9 @@ async fn update_team_seat_policy(
         async {
             let scope = resolve_required_team_scope(&ctx)?;
             let seat_policy = request.seat_policy.trim().to_ascii_lowercase();
-            if !is_valid_membership_seat_policy(&seat_policy) {
+            if !is_valid_membership_seat_policy_update(&seat_policy) {
                 return Err(ApiProblem::bad_request(
-                    "membership seat policy must be strict or flex_overflow",
+                    "membership seat policy must be strict; flex_overflow is legacy read-only",
                 )
                 .with_reason("invalid_seat_policy"));
             }
@@ -1409,6 +1775,325 @@ async fn update_team_seat_policy(
                     scope: scope.into_scope(),
                     seat_policy,
                     auto_assign_seat: request.auto_assign_seat,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)
+                .map(item_envelope)
+        }
+        .await,
+    )
+}
+
+async fn list_team_seat_policies(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Query(query): Query<TeamSeatPoliciesListQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            state
+                .store
+                .list_team_seat_policies(ListTeamSeatPoliciesQuery {
+                    scope: scope.into_scope(),
+                    page: query.page,
+                    page_size: query.page_size,
+                })
+                .await
+                .map_err(map_team_service_error)
+        }
+        .await,
+    )
+}
+
+async fn create_team_seat_policy(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSeatPolicyCreateRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat policy request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_created(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let department_id = request.department_id.trim().to_owned();
+            if department_id.is_empty() {
+                return Err(ApiProblem::bad_request(
+                    "seat_policy_department_invalid: department id is required",
+                )
+                .with_reason("seat_policy_department_invalid"));
+            }
+            state
+                .store
+                .create_team_seat_policy(CreateTeamSeatPolicyCommand {
+                    scope: scope.into_scope(),
+                    department_id,
+                    allocation_type: request.allocation_type.trim().to_ascii_lowercase(),
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)
+                .map(item_envelope)
+        }
+        .await,
+    )
+}
+
+async fn update_team_seat_policy_allocation(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Path(policy_id): Path<String>,
+    request: Result<Json<TeamSeatPolicyAllocationRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat policy request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            state
+                .store
+                .update_team_seat_policy_allocation(UpdateTeamSeatPolicyAllocationCommand {
+                    scope: scope.into_scope(),
+                    policy_id,
+                    allocation_type: request.allocation_type.trim().to_ascii_lowercase(),
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)
+                .map(item_envelope)
+        }
+        .await,
+    )
+}
+
+async fn delete_team_seat_policy(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Path(policy_id): Path<String>,
+    Query(query): Query<TeamSeatPolicyDeleteQuery>,
+) -> axum::response::Response {
+    finish_api_no_content(
+        &ctx,
+        async {
+            let Some(keep_assigned) = query.keep_assigned else {
+                return Err(ApiProblem::bad_request(
+                    "keep_assigned is required: choose whether to release or keep the members assigned by the policy",
+                )
+                .with_reason("invalid_request"));
+            };
+            let scope = resolve_required_team_scope(&ctx)?;
+            let _deleted = state
+                .store
+                .delete_team_seat_policy(DeleteTeamSeatPolicyCommand {
+                    scope: scope.into_scope(),
+                    policy_id,
+                    keep_assigned,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(())
+        }
+        .await,
+    )
+}
+
+async fn delete_team_seat_policy_with_result(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Path(policy_id): Path<String>,
+    Query(query): Query<TeamSeatPolicyDeleteQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let Some(keep_assigned) = query.keep_assigned else {
+                return Err(ApiProblem::bad_request(
+                    "keep_assigned is required: choose whether to release or keep the members assigned by the policy",
+                )
+                .with_reason("invalid_request"));
+            };
+            let scope = resolve_required_team_scope(&ctx)?;
+            let deleted = state
+                .store
+                .delete_team_seat_policy(DeleteTeamSeatPolicyCommand {
+                    scope: scope.into_scope(),
+                    policy_id,
+                    keep_assigned,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(item_envelope(deleted))
+        }
+        .await,
+    )
+}
+
+async fn list_team_seat_unmet_candidates(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Query(query): Query<TeamSeatUnmetListQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            state
+                .store
+                .list_team_seat_unmet_candidates(ListTeamSeatUnmetQuery {
+                    scope: scope.into_scope(),
+                    policy_id: query.policy_id,
+                    page: query.page,
+                    page_size: query.page_size,
+                })
+                .await
+                .map_err(map_team_service_error)
+        }
+        .await,
+    )
+}
+
+async fn list_team_seat_blacklist(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Query(query): Query<TeamSeatBlacklistListQuery>,
+) -> axum::response::Response {
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            state
+                .store
+                .list_team_seat_blacklist(ListTeamSeatBlacklistQuery {
+                    scope: scope.into_scope(),
+                    page: query.page,
+                    page_size: query.page_size,
+                })
+                .await
+                .map_err(map_team_service_error)
+        }
+        .await,
+    )
+}
+
+async fn add_team_seat_blacklist(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSeatBlacklistAddRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat blacklist request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_created(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let target_user_id = request.user_id.trim().to_owned();
+            if target_user_id.is_empty() {
+                return Err(ApiProblem::bad_request(
+                    "not_organization_member: blacklist target user id is required",
+                )
+                .with_reason("not_organization_member"));
+            }
+            state
+                .store
+                .add_team_seat_blacklist(AddTeamSeatBlacklistCommand {
+                    scope: scope.into_scope(),
+                    target_user_id,
+                    reason: request.reason,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)
+                .map(item_envelope)
+        }
+        .await,
+    )
+}
+
+async fn remove_team_seat_blacklist(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    Path(user_id): Path<String>,
+) -> axum::response::Response {
+    finish_api_no_content(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let _removed = state
+                .store
+                .remove_team_seat_blacklist(RemoveTeamSeatBlacklistCommand {
+                    scope: scope.into_scope(),
+                    target_user_id: user_id,
+                    requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_team_service_error)?;
+            Ok(())
+        }
+        .await,
+    )
+}
+
+async fn trigger_team_seat_login(
+    ctx: WebRequestContext,
+    State(state): State<AppMembershipState>,
+    request: Result<Json<TeamSeatLoginRequest>, JsonRejection>,
+) -> axum::response::Response {
+    let Json(request) = match request {
+        Ok(request) => request,
+        Err(rejection) => {
+            return ApiProblem::bad_request(format!(
+                "membership team seat login trigger request body is invalid: {rejection}"
+            ))
+            .with_reason("invalid_request")
+            .into_response_for(&ctx);
+        }
+    };
+    finish_api_json(
+        &ctx,
+        async {
+            let scope = resolve_required_team_scope(&ctx)?;
+            let target_user_id = request.user_id.trim().to_owned();
+            if target_user_id.is_empty() {
+                return Err(ApiProblem::bad_request(
+                    "not_organization_member: login trigger target user id is required",
+                )
+                .with_reason("not_organization_member"));
+            }
+            state
+                .store
+                .trigger_team_seat_login(TriggerTeamSeatLoginCommand {
+                    scope: scope.into_scope(),
+                    target_user_id,
                     requested_at: current_timestamp_string(),
                 })
                 .await

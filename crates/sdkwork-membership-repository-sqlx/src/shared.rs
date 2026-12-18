@@ -223,9 +223,36 @@ pub(crate) fn validate_membership_purchase_action(
     }
 }
 
+/// Resolves the licensed seat total of a team renewal or upgrade.
+///
+/// `renew`/`upgrade` never change the seat quantity: the only expansion action
+/// is the separate paid `add_seats` flow. An omitted quantity (the order router
+/// and the direct app surface arrive as 1 with `seats_explicit = false`) keeps
+/// the current `seats_purchased`; any other total must equal it exactly.
+pub(crate) fn resolve_renewal_seat_quantity(
+    seats_explicit: bool,
+    requested_seats: i64,
+    seats_purchased: i64,
+) -> Result<i64, CommerceServiceError> {
+    let current = seats_purchased.max(1);
+    if !seats_explicit && requested_seats <= 1 {
+        return Ok(current);
+    }
+    if requested_seats == current {
+        return Ok(current);
+    }
+    Err(CommerceServiceError::validation(format!(
+        "membership_renew_seat_quantity_locked: renew and upgrade must keep seats_purchased at {current}; use add_seats to change the seat quantity"
+    )))
+}
+
 #[cfg(test)]
 mod angel_audience_tests {
-    use super::{normalize_catalog_audience, validate_membership_purchase_action};
+    use super::{
+        normalize_catalog_audience, resolve_renewal_seat_quantity,
+        validate_membership_purchase_action,
+    };
+    use sdkwork_contract_service::CommerceServiceErrorKind;
 
     #[test]
     fn catalog_audience_keeps_the_three_declared_values() {
@@ -246,33 +273,40 @@ mod angel_audience_tests {
             validate_membership_purchase_action("renew", true, 11, Some("angel"), 11, "angel",)
                 .is_ok()
         );
-        assert!(validate_membership_purchase_action(
-            "renew",
-            true,
-            11,
-            Some("personal"),
-            11,
-            "angel",
-        )
-        .is_err());
-        assert!(validate_membership_purchase_action(
-            "upgrade",
-            true,
-            2,
-            Some("personal"),
-            12,
-            "angel",
-        )
-        .is_err());
-        assert!(validate_membership_purchase_action(
-            "upgrade",
-            true,
-            10,
-            Some("angel"),
-            11,
-            "angel",
-        )
-        .is_ok());
+        assert!(
+            validate_membership_purchase_action("renew", true, 11, Some("personal"), 11, "angel",)
+                .is_err()
+        );
+        assert!(
+            validate_membership_purchase_action("upgrade", true, 2, Some("personal"), 12, "angel",)
+                .is_err()
+        );
+        assert!(
+            validate_membership_purchase_action("upgrade", true, 10, Some("angel"), 11, "angel",)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn renew_and_upgrade_keep_the_licensed_seat_quantity() {
+        // An omitted quantity (or the router default of 1) retains the pool.
+        assert_eq!(resolve_renewal_seat_quantity(false, 1, 5).unwrap(), 5);
+        assert_eq!(resolve_renewal_seat_quantity(false, 1, 1).unwrap(), 1);
+        // The exact current total is accepted whether or not it is explicit.
+        assert_eq!(resolve_renewal_seat_quantity(true, 5, 5).unwrap(), 5);
+        assert_eq!(resolve_renewal_seat_quantity(false, 5, 5).unwrap(), 5);
+        // Any different total is a typed validation rejection, not a silent
+        // resize: expanding or shrinking seats is not a renewal action.
+        for (explicit, requested) in [(true, 4), (true, 6), (false, 6), (false, 2)] {
+            let error = resolve_renewal_seat_quantity(explicit, requested, 5)
+                .expect_err("a changed seat total must be rejected");
+            assert_eq!(error.kind(), &CommerceServiceErrorKind::Validation);
+            assert!(
+                error.message().contains("add_seats"),
+                "the rejection must point at the only expansion action: {}",
+                error.message()
+            );
+        }
     }
 }
 
@@ -412,6 +446,10 @@ pub(crate) fn map_membership_package_record(
         rank,
         storage_id,
         item,
+        seat_credit_monthly_amount: None,
+        seat_credit_policy_version: None,
+        seat_unit_price_minor: 0,
+        currency_code: String::new(),
     })
 }
 
@@ -422,6 +460,10 @@ pub(crate) struct ParsedMembershipPackage {
     pub rank: i64,
     pub storage_id: String,
     pub item: AppMembershipPackageItem,
+    pub seat_credit_monthly_amount: Option<i64>,
+    pub seat_credit_policy_version: Option<String>,
+    pub seat_unit_price_minor: i64,
+    pub currency_code: String,
 }
 
 #[derive(Debug, Clone)]
@@ -512,12 +554,29 @@ pub(crate) fn paid_membership_purchase_submit_command(
             "membership fulfillment seat quantity must be at least one",
         ));
     }
+    // A paid renewal/upgrade order carries the seat count that was priced when
+    // the order was created. It must match the live pool at payment time: if
+    // `add_seats` changed the quantity in between, the old payment must be
+    // rejected for repricing rather than granting the larger pool unpaid.
+    let is_renewal_or_upgrade = matches!(action.as_str(), "renew" | "upgrade");
+    let seats = command.seats;
     let organization_subject_id = command
         .organization_subject_id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
+    if let Some(capture) = command.team_term.as_ref() {
+        if !capture
+            .currency_code
+            .trim()
+            .eq_ignore_ascii_case(command.currency_code.trim())
+        {
+            return Err(CommerceServiceError::validation(
+                "team term capture currency must match the paid order currency",
+            ));
+        }
+    }
 
     Ok(SubmitMembershipPurchaseCommand {
         subject: command.subject,
@@ -528,11 +587,12 @@ pub(crate) fn paid_membership_purchase_submit_command(
         idempotency_key: format!("membership-purchase:reserve:{order_id}"),
         requested_at: normalize_membership_timestamp(&command.paid_at)?,
         action,
-        seats: command.seats,
+        seats,
         organization_subject_id,
         duration_override: None,
         grace_days_override: None,
-        seats_explicit: false,
+        seats_explicit: is_renewal_or_upgrade,
+        team_term: command.team_term.clone(),
     })
 }
 
@@ -551,11 +611,19 @@ fn required_paid_purchase_text<'a>(
 
 pub(crate) fn normalize_membership_timestamp(value: &str) -> Result<String, CommerceServiceError> {
     let value = value.trim();
-    let parsed = parse_datetime(value, None).or_else(|| {
-        NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-            .ok()
-            .map(|timestamp| Utc.from_utc_datetime(&timestamp))
-    });
+    // PostgreSQL `CAST(timestamptz AS TEXT)` emits `YYYY-MM-DD HH:MM:SS+00`
+    // (space separator, short numeric offset). Renewal anchors the new period
+    // at `max(current_expires_at, requested_at)`, so treating that stored
+    // timestamp as unparseable would silently restart the term at "now" and
+    // discard the remaining licensed time. Accept it alongside the existing
+    // RFC3339 and naive storage forms.
+    let parsed = parse_datetime(value, None)
+        .or_else(|| parse_datetime(value, Some("%Y-%m-%d %H:%M:%S%#z")))
+        .or_else(|| {
+            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+                .ok()
+                .map(|timestamp| Utc.from_utc_datetime(&timestamp))
+        });
     parsed
         .map(|timestamp| timestamp.format("%Y-%m-%d %H:%M:%S").to_string())
         .ok_or_else(|| {
@@ -631,6 +699,9 @@ pub(crate) struct StoredMembershipPlan {
     pub id: i64,
     pub storage_id: String,
     pub plan_no: String,
+    /// Creation timestamp of the plan row. Catalog lists keep a configured
+    /// tier order first and fall back to newest-first when ranks tie.
+    pub created_at: String,
     /// Catalog audience (`personal` | `team` | `angel`) of the plan row. Team
     /// plans are fulfilled as organization subscriptions with licensed seats;
     /// angel plans are fulfilled as user subscriptions that issue an investor
@@ -714,7 +785,76 @@ fn string_array_from_json(value: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_coupon_subscription_quota_contract;
+    use super::{
+        later_membership_timestamp, normalize_membership_timestamp,
+        paid_membership_purchase_submit_command, validate_coupon_subscription_quota_contract,
+    };
+    use crate::{AppMembershipSubject, FulfillPaidMembershipPurchaseCommand};
+
+    #[test]
+    fn postgres_timestamp_text_keeps_the_current_expiry_as_the_renewal_anchor() {
+        // `CAST(timestamptz AS TEXT)` in PostgreSQL yields a space separator and
+        // a short numeric offset. It must normalize like the other storage
+        // forms, or a renewal restarts at "now" and loses the remaining term.
+        assert_eq!(
+            normalize_membership_timestamp("2027-01-16 20:01:48+00").unwrap(),
+            "2027-01-16 20:01:48"
+        );
+        assert_eq!(
+            normalize_membership_timestamp("2027-01-17 04:01:48+08").unwrap(),
+            "2027-01-16 20:01:48"
+        );
+        assert_eq!(
+            later_membership_timestamp("2027-01-16 20:01:48+00", "2026-12-17 20:01:48"),
+            "2027-01-16 20:01:48"
+        );
+        assert_eq!(
+            later_membership_timestamp("2026-11-01 20:01:48+00", "2026-12-17 20:01:48"),
+            "2026-12-17 20:01:48"
+        );
+    }
+
+    #[test]
+    fn paid_renewal_carries_the_paid_seat_snapshot_for_fulfillment_validation() {
+        let command = |action: &str, seats: i64| FulfillPaidMembershipPurchaseCommand {
+            subject: AppMembershipSubject {
+                tenant_id: 1,
+                organization_id: 2,
+                user_id: 3,
+            },
+            package_id: 1,
+            order_id: format!("order-{action}"),
+            membership_id: format!("membership-{action}"),
+            order_no: format!("no-{action}"),
+            request_no: format!("req-{action}"),
+            idempotency_key: format!("key-{action}"),
+            paid_at: "2026-12-18 00:00:00".to_owned(),
+            action: action.to_owned(),
+            seats,
+            organization_subject_id: Some("org-1".to_owned()),
+            paid_amount: 100,
+            currency_code: "CNY".to_owned(),
+            team_term: None,
+            seat_expansion_quote: None,
+        };
+
+        // Renew/upgrade preserve the paid order's seat snapshot. Reservation
+        // compares it with the live pool and rejects for repricing if an
+        // intervening add_seats changed the quantity.
+        for action in ["renew", "upgrade"] {
+            let submit = paid_membership_purchase_submit_command(&command(action, 8)).unwrap();
+            assert_eq!(8, submit.seats, "{action} must retain the paid seat snapshot");
+            assert!(submit.seats_explicit);
+        }
+        // A fresh purchase keeps its authoritative order quantity. (`add_seats`
+        // is branched out before this helper and never reaches it.)
+        assert_eq!(
+            8,
+            paid_membership_purchase_submit_command(&command("purchase", 8))
+                .unwrap()
+                .seats
+        );
+    }
 
     #[test]
     fn coupon_subscription_quota_contract_accepts_supported_periods() {
@@ -744,13 +884,15 @@ mod tests {
             ("year", 364, 10, 3_640),
             ("day", 1, 10, 9),
         ] {
-            assert!(validate_coupon_subscription_quota_contract(
-                period,
-                duration_days,
-                daily_quota,
-                total_quota,
-            )
-            .is_err());
+            assert!(
+                validate_coupon_subscription_quota_contract(
+                    period,
+                    duration_days,
+                    daily_quota,
+                    total_quota,
+                )
+                .is_err()
+            );
         }
     }
 }

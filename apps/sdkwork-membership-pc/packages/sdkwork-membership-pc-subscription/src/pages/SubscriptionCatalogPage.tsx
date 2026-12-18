@@ -164,6 +164,8 @@ export function SdkworkSubscriptionCatalogPage({
         onLoginRequired: handleLoginRequired,
         onNotify: handleNotify,
         port: team.port,
+        ...(team.seatPermissions === undefined ? {} : { seatPermissions: team.seatPermissions }),
+        ...(team.includeSeatRoster === undefined ? {} : { includeSeatRoster: team.includeSeatRoster }),
         ...(team.signedIn === undefined ? {} : { signedIn: team.signedIn }),
         translate: translateTeamCopy,
       }

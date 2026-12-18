@@ -33,6 +33,8 @@ import {
   type SdkworkTeamSubscriptionOverview,
 } from "./team-subscription-port";
 import {
+  useSdkworkTeamIncludeSeatRoster,
+  useSdkworkTeamSeatPermissions,
   useSdkworkTeamSurfaceRuntime,
   useSdkworkTeamTranslate,
 } from "./team-surface-context";
@@ -102,6 +104,7 @@ interface PendingOrganizationConfirmation {
 
 function useTeamPlanController() {
   const { port, signedIn } = useSdkworkTeamSurfaceRuntime();
+  const includeSeatRoster = useSdkworkTeamIncludeSeatRoster();
   const [state, setState] = useState<TeamPlanState>(INITIAL_TEAM_PLAN_STATE);
 
   const run = useCallback(async (silent: boolean): Promise<void> => {
@@ -130,7 +133,7 @@ function useTeamPlanController() {
     const ownMembershipsFailed = membershipsResult[0].status === "rejected";
 
     try {
-      const snapshot = await loadSdkworkTeamSnapshot(port, ownMemberships);
+      const snapshot = await loadSdkworkTeamSnapshot(port, ownMemberships, { includeSeatRoster });
       setState((current) => ({
         isBootstrapped: true,
         isLoading: false,
@@ -161,7 +164,7 @@ function useTeamPlanController() {
           }
       ));
     }
-  }, [port, signedIn]);
+  }, [includeSeatRoster, port, signedIn]);
 
   const bootstrap = useCallback(() => run(false), [run]);
 
@@ -252,6 +255,8 @@ export function SdkworkTeamSubscriptionSurface({
     signedIn,
     showOrganizationHeader: showOrganizationHeaderFlag,
   } = useSdkworkTeamSurfaceRuntime();
+  const seatPermissions = useSdkworkTeamSeatPermissions();
+  const includeSeatRoster = useSdkworkTeamIncludeSeatRoster();
   const copy = useSdkworkTeamTranslate();
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
   const lastRefreshTokenRef = useRef(refreshToken);
@@ -810,9 +815,9 @@ export function SdkworkTeamSubscriptionSurface({
                 overview={overview}
               />
 
-              {composition.canManageSeats ? (
+              {includeSeatRoster ? (
                 <SdkworkTeamSeatDirectory
-                  canManageSeats={composition.canManageSeats}
+                  canManageSeats={composition.canManageSeats && seatPermissions.manage}
                   onNotify={onNotify}
                   onSeatChanged={refresh}
                   organizationId={composition.organizationId}
@@ -821,7 +826,7 @@ export function SdkworkTeamSubscriptionSurface({
                 />
               ) : null}
 
-              {composition.canManageSeats ? (
+              {includeSeatRoster && seatPermissions.manage ? (
                 <SdkworkTeamSeatPolicyPanel
                   onNotify={onNotify}
                   onUpdated={replaceOverview}

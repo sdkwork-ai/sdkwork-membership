@@ -14,4 +14,8 @@ export interface AdminMembershipPackageMutation {
   discount: number;
   status: 'active' | 'inactive' | 'disabled';
   category: MembershipCategory;
+  /** Optional monthly team Credits per seat. Supply together with seatCreditPolicyVersion; omitting both preserves an existing setting. */
+  seatMonthlyCreditQuantity?: string;
+  /** Version of the team monthly Credits policy. Supply together with seatMonthlyCreditQuantity. */
+  seatCreditPolicyVersion?: string;
 }

@@ -85,10 +85,16 @@ export {
 export { SdkworkTeamSubscriptionSurface } from "./team-subscription-surface";
 export {
   SdkworkTeamSurfaceProvider,
+  SDKWORK_TEAM_NO_SEAT_PERMISSIONS,
   formatSdkworkTeamCopy,
+  resolveSdkworkTeamSeatPermissions,
+  useSdkworkTeamIncludeSeatRoster,
+  useSdkworkTeamSeatPermissions,
   useSdkworkTeamSurfaceRuntime,
   useSdkworkTeamTranslate,
   type SdkworkTeamNotify,
+  type SdkworkTeamSeatPermissionInput,
+  type SdkworkTeamSeatPermissions,
   type SdkworkTeamSurfaceProviderProps,
   type SdkworkTeamSurfaceRuntime,
 } from "./team-surface-context";
@@ -122,6 +128,7 @@ export {
   type SdkworkTeamSeatPolicyInput,
   type SdkworkTeamSeatReconciliationResult,
   type SdkworkTeamSnapshot,
+  type SdkworkTeamSnapshotOptions,
   type SdkworkTeamSubscriptionOverview,
   type SdkworkTeamSubscriptionPort,
 } from "./team-subscription-port";

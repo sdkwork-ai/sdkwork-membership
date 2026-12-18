@@ -210,7 +210,7 @@ async fn load_coupon_subscription_for_update(
         WHERE mp.tenant_id = CAST($1 AS TEXT)
           AND mp.source_order_id = $2
           AND ms.owner_user_id = CAST($3 AS TEXT)
-          AND (ms.organization_id = '0' OR ms.organization_id = CAST($4 AS TEXT))
+          AND ms.organization_id = CAST($4 AS TEXT)
         ORDER BY mp.created_at DESC, mp.id DESC
         LIMIT 1
         FOR UPDATE OF ms, mp

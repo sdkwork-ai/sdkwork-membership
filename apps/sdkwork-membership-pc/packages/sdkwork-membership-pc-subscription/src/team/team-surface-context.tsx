@@ -13,6 +13,28 @@ export type SdkworkTeamNotify = (
 ) => void;
 
 /**
+ * Seat-management permissions a host has resolved from its own verified
+ * session projection.
+ *
+ * These flags are presentation and request guards only: the owning membership
+ * service re-authorizes every seat read and mutation. A host that publishes
+ * none of them keeps every seat control and roster read hidden.
+ */
+export interface SdkworkTeamSeatPermissions {
+  readonly read: boolean;
+  readonly manage: boolean;
+  readonly export: boolean;
+  readonly subscriptionRead: boolean;
+}
+
+/** Optional host-supplied seat permissions; omitted flags mean false. */
+export type SdkworkTeamSeatPermissionInput = Partial<SdkworkTeamSeatPermissions>;
+
+/** The safe default: a host that grants nothing receives no seat access. */
+export const SDKWORK_TEAM_NO_SEAT_PERMISSIONS: Readonly<SdkworkTeamSeatPermissions> =
+  Object.freeze({ read: false, manage: false, export: false, subscriptionRead: false });
+
+/**
  * Runtime face the shared team surface needs from the page that mounted it.
  *
  * The page derives every value from its own props, so a host plugs the team
@@ -50,6 +72,21 @@ export interface SdkworkTeamSurfaceRuntime {
   checkoutModal: ComponentType<SdkworkSubscriptionCatalogCheckoutModalProps>;
   /** BCP 47 tag used for date formatting; the runtime default when omitted. */
   locale?: string;
+  /**
+   * Seat permissions resolved by the host from the verified session.
+   *
+   * Optional and default all false: a host that does not publish seat
+   * capabilities keeps the seat directory, the seat policy form and the seat
+   * roster reads hidden.
+   */
+  seatPermissions?: SdkworkTeamSeatPermissionInput;
+  /**
+   * Explicit opt-in for the seat directory and the IAM roster walk.
+   *
+   * The roster is still read only when the host also grants seat read or
+   * manage permission, so a generic membership read alone never loads it.
+   */
+  includeSeatRoster?: boolean;
 }
 
 const SdkworkTeamSurfaceContext = createContext<SdkworkTeamSurfaceRuntime | null>(null);
@@ -74,6 +111,8 @@ export function SdkworkTeamSurfaceProvider({
     value.onLoginRequired,
     value.onNotify,
     value.port,
+    value.includeSeatRoster,
+    value.seatPermissions,
     value.showOrganizationHeader,
     value.signedIn,
     value.translate,
@@ -111,6 +150,48 @@ export function useSdkworkTeamSurfaceRuntime(): SdkworkTeamSurfaceRuntime {
  */
 export function useSdkworkTeamSignedIn(): boolean {
   return useSdkworkTeamSurfaceRuntime().signedIn !== false;
+}
+
+/**
+ * Resolves the host-published seat permissions with an all-false default.
+ *
+ * @returns the normalized seat permission flags.
+ */
+export function useSdkworkTeamSeatPermissions(): SdkworkTeamSeatPermissions {
+  const { seatPermissions } = useSdkworkTeamSurfaceRuntime();
+  return useMemo(() => resolveSdkworkTeamSeatPermissions(seatPermissions), [seatPermissions]);
+}
+
+/**
+ * Whether the surface may read the seat ledger and the IAM roster.
+ *
+ * The host must opt in with `includeSeatRoster: true` and also grant seat read
+ * or manage permission; every other host keeps the safe default.
+ *
+ * @returns true only when the roster reads are explicitly allowed.
+ */
+export function useSdkworkTeamIncludeSeatRoster(): boolean {
+  const runtime = useSdkworkTeamSurfaceRuntime();
+  const permissions = useSdkworkTeamSeatPermissions();
+  return runtime.includeSeatRoster === true && (permissions.read || permissions.manage);
+}
+
+/**
+ * Normalizes optional host seat permissions into concrete boolean flags.
+ *
+ * @param input - optional host-published permission flags.
+ * @returns the concrete flags, with every omitted flag false.
+ */
+export function resolveSdkworkTeamSeatPermissions(
+  input?: SdkworkTeamSeatPermissionInput,
+): SdkworkTeamSeatPermissions {
+  if (input === undefined) return SDKWORK_TEAM_NO_SEAT_PERMISSIONS;
+  return {
+    read: input.read === true,
+    manage: input.manage === true,
+    export: input.export === true,
+    subscriptionRead: input.subscriptionRead === true,
+  };
 }
 
 /**

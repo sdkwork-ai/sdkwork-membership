@@ -40,7 +40,8 @@
       "common": [
         "001_catalog.sql",
         "002_team_catalog.sql",
-        "003_angel_catalog.sql"
+        "003_angel_catalog.sql",
+        "004_workbuddy_enterprise_catalog.sql"
       ],
       "locales": {
         "zh-CN": [

@@ -81,10 +81,11 @@ impl std::fmt::Display for MembershipAudience {
 /// Seat policy of an organization (team) subscription.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MembershipSeatPolicy {
-    /// Assignments beyond `seats_purchased` are rejected.
+    /// Assignments beyond `seats_purchased` are rejected. This is the only
+    /// policy a seat-policy update may enable.
     Strict,
-    /// Assignments beyond `seats_purchased` are allowed and tracked as
-    /// overflow.
+    /// Legacy read-only value. Stored rows may still report it, but it grants
+    /// no allocation exception and can no longer be enabled by an update.
     FlexOverflow,
 }
 
@@ -96,6 +97,9 @@ impl MembershipSeatPolicy {
         }
     }
 
+    /// Parses a stored/read policy value. `flex_overflow` stays parseable for
+    /// legacy rows and overviews; updates are validated separately by
+    /// [`TeamSeatPolicyDraft::new`] and never enable it.
     pub fn parse(value: &str) -> Result<Self, CommerceServiceError> {
         match value.trim().to_ascii_lowercase().as_str() {
             "strict" => Ok(Self::Strict),
@@ -122,24 +126,36 @@ pub struct TeamSeatPolicyDraft {
 
 impl TeamSeatPolicyDraft {
     pub fn new(seat_policy: &str, auto_assign_seat: bool) -> Result<Self, CommerceServiceError> {
+        let seat_policy = MembershipSeatPolicy::parse(seat_policy)?;
+        if seat_policy == MembershipSeatPolicy::FlexOverflow {
+            return Err(CommerceServiceError::validation(
+                "invalid_seat_policy: membership seat policy must be strict; flex_overflow is legacy read-only",
+            ));
+        }
         Ok(Self {
-            seat_policy: MembershipSeatPolicy::parse(seat_policy)?,
+            seat_policy,
             auto_assign_seat,
         })
     }
 }
 
-/// Rejects a policy switch that the current seat usage cannot satisfy.
+/// Rejects a policy update that cannot be enabled or that the current seat
+/// usage cannot satisfy.
 ///
-/// `flex_overflow` may leave `seats_used` above `seats_purchased`; switching
-/// that subscription back to `strict` would violate the licensed capacity, so
-/// the transition is rejected until enough seats are released.
+/// `flex_overflow` is legacy read-only and can no longer be enabled. A legacy
+/// subscription whose `seats_used` is above `seats_purchased` cannot switch to
+/// `strict` until enough seats are released.
 pub fn validate_team_seat_policy_transition(
     seat_policy: MembershipSeatPolicy,
     seats_purchased: i64,
     seats_used: i64,
 ) -> Result<(), CommerceServiceError> {
-    if seat_policy == MembershipSeatPolicy::Strict && seats_used > seats_purchased.max(1) {
+    if seat_policy == MembershipSeatPolicy::FlexOverflow {
+        return Err(CommerceServiceError::validation(
+            "invalid_seat_policy: membership seat policy must be strict; flex_overflow is legacy read-only",
+        ));
+    }
+    if seats_used > seats_purchased.max(1) {
         return Err(CommerceServiceError::conflict("seat_capacity_exceeded"));
     }
     Ok(())
@@ -147,23 +163,21 @@ pub fn validate_team_seat_policy_transition(
 
 /// Chooses the lowest free seat number for a new assignment.
 ///
-/// The candidate range is `1..=max(seats_purchased, seats_used + 1)`: under
-/// `flex_overflow` the extra seat above the licensed capacity is always
-/// addressable, and under `strict` the caller has already been rejected when
-/// the licensed capacity is exhausted.
+/// The candidate range is `1..=seats_purchased` for every stored policy: a
+/// legacy `flex_overflow` value grants no overflow, and an exhausted capacity
+/// is rejected.
 pub fn allocate_team_seat_number(
-    seat_policy: MembershipSeatPolicy,
+    _seat_policy: MembershipSeatPolicy,
     seats_purchased: i64,
     seats_used: i64,
     occupied_seat_numbers: &[i64],
 ) -> Result<i64, CommerceServiceError> {
     let seats_purchased = seats_purchased.max(1);
     let seats_used = seats_used.max(0);
-    if seat_policy == MembershipSeatPolicy::Strict && seats_used >= seats_purchased {
+    if seats_used >= seats_purchased {
         return Err(CommerceServiceError::conflict("seat_capacity_exceeded"));
     }
-    let max_seat = seats_purchased.max(seats_used.saturating_add(1));
-    for candidate in 1..=max_seat {
+    for candidate in 1..=seats_purchased {
         if !occupied_seat_numbers.contains(&candidate) {
             return Ok(candidate);
         }

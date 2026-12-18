@@ -404,7 +404,8 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Optional lifecycle slice for a plan or package (for example inactive) while retaining the catalog visibility policy. Entitlement reads remain unfiltered."
           },
           {
             "name": "page",
@@ -435,6 +436,15 @@
               "type": "string"
             },
             "description": "Opaque cursor for keyset pagination continuation."
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -568,7 +578,8 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Optional lifecycle slice for a plan or package (for example inactive) while retaining the catalog visibility policy. Entitlement reads remain unfiltered."
           },
           {
             "name": "page",
@@ -621,6 +632,15 @@
               "type": "string"
             },
             "description": "Opaque cursor for keyset pagination continuation."
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -880,7 +900,8 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Optional lifecycle slice for a plan or package (for example inactive) while retaining the catalog visibility policy. Entitlement reads remain unfiltered."
           },
           {
             "name": "page",
@@ -933,6 +954,15 @@
               "type": "string"
             },
             "description": "Opaque cursor for keyset pagination continuation."
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -1066,7 +1096,8 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Optional lifecycle slice for a plan or package (for example inactive) while retaining the catalog visibility policy. Entitlement reads remain unfiltered."
           },
           {
             "name": "page",
@@ -1121,6 +1152,15 @@
               "type": "string"
             },
             "description": "Opaque cursor for keyset pagination continuation."
+          },
+          {
+            "name": "visibleOnStorefront",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Filter plans by storefront visibility. Catalog package readers hide packages for a hidden, inactive, or disabled plan; this query may select a visibility slice in the management view."
           }
         ],
         "responses": {
@@ -2729,8 +2769,8 @@
         "tags": [
           "memberships"
         ],
-        "summary": "Organization seat assignments (one row per active seat).",
-        "description": "Membership-owned seat assignment facts only. The organization member roster is IAM-owned and is composed by the caller through the IAM app SDK.",
+        "summary": "Organization seat assignments (one row per occupied seat: active or suspended).",
+        "description": "Membership-owned seat assignment facts only. Active and suspended rows both occupy a licensed seat and count in seatsUsed; a suspended row is a retained placeholder written when the team subscription expired and is only restored by renewal revalidation, never treated as free capacity. The organization member roster is IAM-owned and is composed by the caller through the IAM app SDK.",
         "operationId": "teamSeats.list",
         "parameters": [
           {
@@ -2752,6 +2792,44 @@
               "minimum": 1,
               "maximum": 200,
               "default": 20
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Search name, username, email, phone or OneID through the IAM scoped projection inside the caller's management scope."
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "dept_auto",
+                "dept_login",
+                "external"
+              ],
+              "description": "Only seats with an active claim of this source type."
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "suspended"
+              ],
+              "description": "Optional occupied-seat state filter."
             }
           }
         ],
@@ -3289,6 +3367,125 @@
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-server-request-id": true
+      },
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Retrieve one member's seat detail and history inside the caller's management scope.",
+        "description": "Returns the current support (supportingSources / primarySource), immutable firstSource, every assignment, source claim and seat change-log row for the member. Targets outside the caller's IAM management scope are not found.",
+        "operationId": "teamSeats.retrieve",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "description": "IAM user id whose seat detail/history is read.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatDetail"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
       }
     },
     "/app/v3/api/memberships/team/seats/allocate": {
@@ -3533,6 +3730,1799 @@
         "x-sdkwork-server-request-id": true,
         "x-sdkwork-auth-mode": "dual-token-or-anonymous",
         "description": "Returns the sale switch, per-tier caps and remaining places, and the enterprise WeChat contact for the angel or board audience."
+      }
+    },
+    "/app/v3/api/memberships/team/seat_policies": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "List department allocation policies of the current team seat pool.",
+        "description": "Lists the active department policies bound to the current bound team subscription. Each item exposes its allocated grant count and, for auto policies, the covered eligible member count that capacity could not seat. Read-only; the IAM department tree and members are composed through the membership-owned directory port.",
+        "operationId": "teamSeatPolicies.list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkPageData_TeamSeatPolicies"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      },
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Create a department allocation policy.",
+        "description": "Creates a department policy bound to the subscription and department. An auto policy immediately allocates all covered eligible members under capacity in deterministic order (deepest department first, earliest join time, then user id); it also attaches claims to already occupied grants without consuming another seat. A login policy only records the trigger: it creates no claim or grant until an explicit login trigger. An existing ancestor of the same allocation type blocks creating a descendant; child-first then ancestor is allowed and a different type coexists.",
+        "operationId": "teamSeatPolicies.create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatPolicyCreateCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatPolicy"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seat_policies/unmet": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "List the read-only unmet candidates of auto department policies.",
+        "description": "Lists covered, eligible members an auto policy could not seat because capacity is exhausted. The list is stable (policy order, then department depth DESC, joined_at ASC, user id ASC) and never creates a claim, grant or seat. Login policies never report unmet candidates: a member who has not logged in is not an unmet seat.",
+        "operationId": "teamSeatUnmetCandidates.list",
+        "parameters": [
+          {
+            "name": "policy_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkPageData_TeamSeatUnmetCandidates"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies.unmet",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seat_policies/{policyId}": {
+      "patch": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Change the allocation type of a department policy.",
+        "description": "Changes an existing department policy between auto and login. Existing source claims keep their occupied grant and are converted to the new source type; a change to auto immediately evaluates covered members under capacity, while a change to login only keeps the converted login claims for future triggers. The parent-before-child same-type rule is validated for the new type.",
+        "operationId": "teamSeatPolicies.update",
+        "parameters": [
+          {
+            "name": "policyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatPolicyAllocationCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatPolicy"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      },
+      "delete": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Delete a department policy, releasing or keeping its assigned members.",
+        "description": "Deletes a department policy. keep_assigned=false removes this policy's claims and revokes only the occupied grants that lose their final support; other sources remain. keep_assigned=true converts only grants that would lose their final support to a DIRECT claim (other sources are untouched) and never converts an unallocated member. The policy row is kept as deleted history with an audit row; released/retained/converted counts are returned.",
+        "operationId": "teamSeatPolicies.delete",
+        "parameters": [
+          {
+            "name": "policyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_assigned",
+            "in": "query",
+            "required": true,
+            "description": "true converts final-support grants to DIRECT; false releases them.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seat_blacklist": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "List the active member blacklist of the current team seat pool.",
+        "description": "Lists members explicitly blocked from any new DIRECT/API/department/LOGIN allocation in the current subscription pool. A blacklist entry does not delete organization membership or department policies.",
+        "operationId": "teamSeatBlacklist.list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkPageData_TeamSeatBlacklistEntries"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-blacklist",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      },
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Blacklist one member in the current team seat pool.",
+        "description": "Adds the active organization member to the pool blacklist and immediately revokes every occupied (active or suspended) grant of that member and closes every active source claim, including department and direct claims. It does not delete the member, department policies or department assignments. Repeating the add is idempotent.",
+        "operationId": "teamSeatBlacklist.create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatBlacklistAddCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatBlacklistEntry"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-blacklist",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seat_blacklist/{userId}": {
+      "delete": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Remove one member from the team seat blacklist.",
+        "description": "Removes the member's active blacklist entry and re-evaluates auto policies only: a covered eligible member may receive an AUTO seat immediately when capacity remains. A LOGIN policy waits for the member's next explicit login trigger; a previously revoked DIRECT claim is never restored automatically. Idempotent when the member is not blacklisted.",
+        "operationId": "teamSeatBlacklist.delete",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-blacklist",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seats/login": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Explicit LOGIN/use trigger for one member (DEPT_LOGIN allocation).",
+        "description": "Consumes an applicable active login policy for the member. When the member already holds an occupied grant it is returned without a second seat or a new login claim. Otherwise one grant (lowest free seat) and one DEPT_LOGIN claim per applicable login policy are created while capacity remains. An expired or suspended subscription, blacklist entry or exhausted capacity refuses allocation; an auto policy is never allocated here. A released LOGIN claim stays recorded and a later trigger may occupy again.",
+        "operationId": "teamSeats.login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatLoginCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatAssignment"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seats/overview": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Scoped commercial team-seat overview.",
+        "description": "Requires commerce.memberships.seats.read and the caller's IAM organization management scope. A restricted caller receives only its in-scope occupied count and the organization-wide remaining capacity; organization-wide policy values are never returned.",
+        "operationId": "teamSeatOverview.retrieve",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatOverview"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seats/export": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Export commercial team seats inside the caller's management scope.",
+        "operationId": "teamSeats.export",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatExportResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats.policy",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatExportCommand"
+              }
+            }
+          }
+        },
+        "description": "Requires the independent commerce.memberships.seats.export permission. Rows and IAM department names are filtered by the caller's live management scope; organization-wide policy details are never exported. The deterministic row cap is reported explicitly by truncated."
+      }
+    },
+    "/app/v3/api/memberships/team/subscription/shrink": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Irreversibly shrink organization team seat capacity.",
+        "description": "Irreversibly lowers the licensed seat capacity of the caller organization's bound, active, current paid team term. The target is bounded below by max(the immutable term seat minimum, authoritative occupied active+suspended assignments). Existing assignments are never released or recycled. Requires the current subscription version; an equal target is an idempotent no-op. A shrink spanning prepaid future paid periods must confirm every such period with its paid source order and target seats via handlingRef and futurePeriods; membership validates the exact contiguous set and records the authorized handling in the same immutable receipt, with the subscription-wide seats_purchased update applying to all periods. Missing or mismatched future period confirmation is rejected before any change. With an immutable monthly team-Credits rate, records a durable pending cap posting at floor(targetSeats * monthlyRatePerSeat * remainingCycleMicroseconds / cycleMicroseconds) for source team_seat_credit:{subscriptionId}:{cycleKey}; account caps only cap-eligible seat lots and leaves paid top-up or opening lots untouched. The cap may commit asynchronously and never reverses this committed shrink; retry is idempotent. A request replay returns the original receipt.",
+        "operationId": "teamSubscription.shrink",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSubscriptionShrinkCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success: committed shrink receipt, or idempotent replay/no-op result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamSubscriptionShrinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: invalid target seats, expected version, or command body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the caller lacks full-organization TEAM_SEAT_MANAGE.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: subscription version changed, target is below the occupied/term floor, a future paid period exists, or the idempotency key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.subscription",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seats/audit": {
+      "get": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "List the append-only seat change log (failures included) within a full-organization seat-read scope.",
+        "description": "Pages membership seat change-log rows for the current team subscription. Raw export search terms and contact fields are omitted/hashed. Requires the caller's resolved seat-read scope to cover the whole organization; restricted department scopes are rejected instead of leaking out-of-scope rows.",
+        "operationId": "teamSeatAudit.list",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkPageData_TeamSeatAuditEntries"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
+      }
+    },
+    "/app/v3/api/memberships/team/seats/bulk_release": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Release multiple seats with per-item success/skipped/failed results.",
+        "operationId": "teamSeats.bulkRelease",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatBulkReleaseResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seats",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamSeatBulkReleaseCommand"
+              }
+            }
+          }
+        },
+        "description": "Releases DIRECT/LOGIN-only grants and reports AUTO-supported, external-only, last-owner and not-assigned items as skipped without aborting the batch. Each item is independently transactional and audited. A repeated idempotencyKey replays the recorded per-item results."
+      }
+    },
+    "/app/v3/api/memberships/team/seat_policies/{policyId}/delete": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Delete a department policy and return the seat disposition counts.",
+        "description": "Same policy-delete semantics as DELETE, plus the released/retained/convertedToDirect counts in the response body for the UI. The canonical DELETE operation stays 204; this separate POST is the result-returning variant.",
+        "operationId": "teamSeatPolicyDisposition.delete",
+        "parameters": [
+          {
+            "name": "policyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_assigned",
+            "in": "query",
+            "required": true,
+            "description": "true converts final-support grants to DIRECT; false releases them.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted; disposition counts are returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SdkWorkApiResponse"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SdkWorkResourceData_TeamSeatPolicyDeleteResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.team.seat-policies",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-server-request-id": true
       }
     }
   },
@@ -4173,6 +6163,11 @@
           },
           "category": {
             "$ref": "#/components/schemas/MembershipCategory"
+          },
+          "isVisibleOnStorefront": {
+            "type": "boolean",
+            "default": true,
+            "description": "Read-only catalog projection of the plan visibility (preset in SDK types); returns false when the parent plan is hidden. Not a selectable visibility query."
           }
         }
       },
@@ -4793,9 +6788,18 @@
           "seatsUsed",
           "seatsAvailable",
           "seatPolicy",
-          "autoAssignSeat"
+          "autoAssignSeat",
+          "utilization",
+          "dataUpdatedAt",
+          "subscriptionVersion",
+          "subscriptionStatus",
+          "subscriptionExpiresAt",
+          "serviceAvailability",
+          "serviceUnavailableReason",
+          "allocationBlocked",
+          "anomalyCode"
         ],
-        "description": "Organization (team) subscription overview with membership-owned facts only. `hasSubscription=false` is a normal 200 response for an organization without an active team subscription. A platform/personal session (no organization, or the platform organization `0`) is also a normal 200 response: it answers the caller's unbound team subscription with an empty `organizationId` and `organizationBindingStatus='unbound'`, and never `403 organization_scope_required`. Organization identity, the viewer's role, and member license counts are IAM facts composed by the caller.",
+        "description": "Organization (team) subscription overview with membership-owned facts only. The latest bound/unbound team subscription is reported even after it expires: `status='expired'` with `seatsUsed` still counting the retained `suspended` assignments and `seatsAvailable` reflecting only unoccupied licensed capacity, so the surface can show the expiry reason instead of silently freeing the pool. `hasSubscription=false` is a normal 200 response for an organization with no team subscription at all. A platform/personal session (no organization, or the platform organization `0`) is also a normal 200 response: it answers the caller's unbound team subscription with an empty `organizationId` and `organizationBindingStatus='unbound'`, and never `403 organization_scope_required`. Organization identity, the viewer's role, and member license counts are IAM facts composed by the caller.",
         "properties": {
           "organizationId": {
             "type": "string",
@@ -4857,10 +6861,80 @@
             "enum": [
               "strict",
               "flex_overflow"
-            ]
+            ],
+            "description": "Readable stored policy. `flex_overflow` is a legacy read-only value: new assignments are always capped at seatsPurchased and a policy update may not enable it."
           },
           "autoAssignSeat": {
             "type": "boolean"
+          },
+          "utilization": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Occupied / purchased ratio; null (N/A) when seatsPurchased is zero."
+          },
+          "dataUpdatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscriptionVersion": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Optimistic-lock version of the underlying team subscription row, for version-guarded mutations such as seat shrink (`expectedVersion`). `0` when the caller has no team subscription; always a decimal string on the wire."
+          },
+          "subscriptionStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lifecycle status of the underlying team subscription row; null when there is no subscription."
+          },
+          "subscriptionExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expiry of the underlying team subscription row; null when absent or no subscription."
+          },
+          "serviceAvailability": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "available",
+              "byok",
+              "unavailable",
+              "unknown",
+              null
+            ],
+            "description": "Account-owned service availability read for new seat occupancy. `available`: usable Token Bank Credits exist; `byok`: explicit account BYOK policy; `unavailable`: no usable Credits and no BYOK; `unknown`: availability read could not be completed; `null` when no availability port is wired or no subscription exists. Non-sensitive; restricted readers receive it."
+          },
+          "serviceUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable reason when serviceAvailability is `unavailable` or `unknown`; null otherwise."
+          },
+          "allocationBlocked": {
+            "type": "boolean"
+          },
+          "anomalyCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "seats_purchased_zero",
+              "seats_over_capacity",
+              null
+            ]
           }
         }
       },
@@ -4872,7 +6946,7 @@
           "seatNo",
           "assignedAt"
         ],
-        "description": "One active organization seat assignment. Member identity, role, and contact data stay IAM-owned and are composed by the caller from the IAM roster.",
+        "description": "One occupied organization seat assignment (active or suspended). Both states occupy a licensed seat and count in seatsUsed; only active rows carry a usable entitlement. The effective supporting source claims are exposed as supportingSources/supportingCount/primarySource: multiple claims support the same single occupied grant. Member identity, role, and contact data stay IAM-owned and are composed by the caller from the IAM roster.",
         "properties": {
           "userId": {
             "type": "string",
@@ -4888,6 +6962,95 @@
           },
           "assignedAt": {
             "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "description": "`active` is a usable seat entitlement. `suspended` is the retained placeholder for a seat whose team subscription expired after grace: the seat still occupies capacity and is restored to active only after renewal revalidation passes (or is released/revoked). Optional for legacy readers; the service always returns it."
+          },
+          "supportingSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "dept_auto",
+                "dept_login",
+                "external"
+              ]
+            },
+            "description": "Distinct active source types supporting this occupied grant, in display-priority order (DIRECT > DEPT_AUTO > DEPT_LOGIN > EXTERNAL). A claim never adds a seat count."
+          },
+          "supportingCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of distinct active source types (`supportingSources.length`)."
+          },
+          "primarySource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ],
+            "description": "Display-primary source; the first entry of supportingSources."
+          },
+          "firstSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ],
+            "description": "Immutable first acquisition source persisted on the grant (the earliest source claim, including one that has since closed)."
+          },
+          "memberName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scoped live IAM display name."
+          },
+          "memberUsername": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scoped IAM username."
+          },
+          "memberOneId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scoped IAM OneID subject."
+          },
+          "memberEmail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scoped IAM email masked by membership before it reaches the wire."
+          },
+          "memberPhone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scoped IAM phone masked by membership before it reaches the wire."
           }
         }
       },
@@ -4926,14 +7089,14 @@
           "seatPolicy",
           "autoAssignSeat"
         ],
-        "description": "Seat policy patch command.",
+        "description": "Seat policy patch command. Only `strict` may be enabled; the legacy `flex_overflow` value stays readable on existing rows but is rejected as an update target with `invalid_seat_policy`.",
         "properties": {
           "seatPolicy": {
             "type": "string",
             "enum": [
-              "strict",
-              "flex_overflow"
-            ]
+              "strict"
+            ],
+            "description": "Only `strict` can be enabled. `flex_overflow` is legacy and read-only."
           },
           "autoAssignSeat": {
             "type": "boolean"
@@ -5142,6 +7305,1357 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "TeamSeatPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "departmentId",
+          "allocationType",
+          "state",
+          "createdByUserId",
+          "createdAt",
+          "updatedAt",
+          "allocatedCount",
+          "unmetCount"
+        ],
+        "description": "One department allocation policy bound to the current team subscription. `auto` allocates covered members immediately; `login` allocates only when the explicit login trigger fires. `allocatedCount` counts occupied grants with an active claim from this policy; `unmetCount` counts covered eligible members an auto policy cannot seat because capacity is exhausted (always 0 for login policies).",
+        "properties": {
+          "policyId": {
+            "type": "string"
+          },
+          "departmentId": {
+            "type": "string",
+            "description": "IAM-owned department id the policy is bound to."
+          },
+          "allocationType": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "login"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          },
+          "createdByUserId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "allocatedCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Occupied grants (active or suspended) that have an active claim from this policy."
+          },
+          "unmetCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Covered eligible members the auto policy cannot seat because capacity is exhausted. Always 0 for a login policy."
+          }
+        }
+      },
+      "TeamSeatPolicyCreateCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "departmentId",
+          "allocationType"
+        ],
+        "description": "Creates a department allocation policy. An auto policy immediately allocates covered eligible members under capacity; a login policy creates no grant until an explicit login trigger.",
+        "properties": {
+          "departmentId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "allocationType": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "login"
+            ]
+          }
+        }
+      },
+      "TeamSeatPolicyAllocationCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allocationType"
+        ],
+        "description": "Changes an existing department policy allocation type. Existing claims keep their occupied grant; a change to auto immediately evaluates covered members under capacity.",
+        "properties": {
+          "allocationType": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "login"
+            ]
+          }
+        }
+      },
+      "TeamSeatPolicyDeleteResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "releasedCount",
+          "retainedCount",
+          "convertedToDirectCount",
+          "seatsUsed",
+          "seatsPurchased"
+        ],
+        "description": "Result of deleting one department policy. Release closes grants whose final supporting source was the deleted policy; keep converts only those final-support grants to DIRECT (other sources untouched).",
+        "properties": {
+          "policyId": {
+            "type": "string"
+          },
+          "releasedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retainedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "convertedToDirectCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsUsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsPurchased": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TeamSeatUnmetCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "departmentId",
+          "allocationType",
+          "userId",
+          "memberDepartmentId",
+          "reason"
+        ],
+        "description": "One covered, eligible member an auto policy could not seat. Reading this projection never creates a claim, grant or seat.",
+        "properties": {
+          "policyId": {
+            "type": "string"
+          },
+          "departmentId": {
+            "type": "string",
+            "description": "The policy's IAM department id."
+          },
+          "allocationType": {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          "userId": {
+            "type": "string"
+          },
+          "memberDepartmentId": {
+            "type": "string",
+            "description": "The member's deepest assigned department within the policy coverage."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "capacity_exhausted"
+            ]
+          }
+        }
+      },
+      "TeamSeatBlacklistEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "state",
+          "addedByUserId",
+          "addedAt"
+        ],
+        "description": "One active member blacklist entry inside a team seat pool. Blacklisting revokes all occupied grants and closes every active source claim (any source); removing the entry allows auto reallocation but never restores a released DIRECT or LOGIN claim.",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          },
+          "addedByUserId": {
+            "type": "string"
+          },
+          "addedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamSeatBlacklistAddCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "description": "Adds one active organization member to the pool blacklist. The member's occupied grants are revoked and every active claim is closed immediately.",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          }
+        }
+      },
+      "TeamSeatBlacklistResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "removed",
+          "revokedGrantCount",
+          "allocatedCount",
+          "seatsUsed",
+          "seatsPurchased"
+        ],
+        "description": "Result of removing one member from the pool blacklist. Auto policies are re-evaluated immediately; login claims wait for the next explicit login trigger and a released DIRECT claim is never restored automatically.",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "revokedGrantCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "allocatedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsUsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsPurchased": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TeamSeatLoginCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "description": "Explicit LOGIN/use trigger for one organization member. It allocates a DEPT_LOGIN grant only when an active login policy covers the member, the member has no occupied grant, capacity remains, and the pool is active; it refuses an expired/suspended pool or exhausted capacity.",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "description": "Typed resource data wrapper for a team seat department policy.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatPolicy"
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatBlacklistEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "description": "Typed resource data wrapper for a team seat blacklist entry.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatBlacklistEntry"
+          }
+        }
+      },
+      "SdkWorkPageData_TeamSeatPolicies": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pageInfo"
+        ],
+        "description": "Typed page data wrapper for the team seat department policies.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatPolicy"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        }
+      },
+      "SdkWorkPageData_TeamSeatUnmetCandidates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pageInfo"
+        ],
+        "description": "Typed page data wrapper for the read-only unmet auto-policy candidates.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatUnmetCandidate"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        }
+      },
+      "SdkWorkPageData_TeamSeatBlacklistEntries": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pageInfo"
+        ],
+        "description": "Typed page data wrapper for the active team seat blacklist.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatBlacklistEntry"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        }
+      },
+      "TeamSeatExportCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256,
+            "description": "Optional name, username, email, phone or OneID search through the IAM scoped projection."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "active",
+              "suspended",
+              null
+            ],
+            "description": "Optional occupied-seat state filter."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ],
+            "description": "Only seats with an active claim of this source type."
+          }
+        }
+      },
+      "TeamSeatExportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fileName",
+          "csv",
+          "rowCount",
+          "truncated"
+        ],
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "csv": {
+            "type": "string"
+          },
+          "rowCount": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the deterministic export row cap omitted matching in-scope rows."
+          }
+        }
+      },
+      "TeamSeatOverview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organizationId",
+          "hasSubscription",
+          "managementScope",
+          "inScopeSeatsUsed",
+          "organizationSeatsAvailable",
+          "hasOrganizationPolicy",
+          "canManagePolicies",
+          "canExport",
+          "seatsPurchased",
+          "seatsUsed",
+          "utilization",
+          "dataUpdatedAt",
+          "subscriptionVersion",
+          "subscriptionStatus",
+          "subscriptionExpiresAt",
+          "serviceAvailability",
+          "serviceUnavailableReason",
+          "allocationBlocked",
+          "anomalyCode"
+        ],
+        "properties": {
+          "organizationId": {
+            "type": "string"
+          },
+          "hasSubscription": {
+            "type": "boolean"
+          },
+          "managementScope": {
+            "type": "string",
+            "enum": [
+              "all_organization",
+              "departments"
+            ]
+          },
+          "inScopeSeatsUsed": {
+            "type": "integer"
+          },
+          "organizationSeatsAvailable": {
+            "type": "integer"
+          },
+          "hasOrganizationPolicy": {
+            "type": "boolean",
+            "description": "A non-sensitive hint that an organization-wide policy exists; details are absent."
+          },
+          "canManagePolicies": {
+            "type": "boolean"
+          },
+          "canExport": {
+            "type": "boolean"
+          },
+          "seatsPurchased": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsUsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "utilization": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Occupied / purchased ratio; null (N/A) when seatsPurchased is zero."
+          },
+          "dataUpdatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscriptionVersion": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Optimistic-lock version of the underlying team subscription row, for version-guarded mutations such as seat shrink (`expectedVersion`). `0` when the organization has no team subscription; always a decimal string on the wire."
+          },
+          "subscriptionStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lifecycle status of the underlying team subscription row; null when there is no subscription."
+          },
+          "subscriptionExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expiry of the underlying team subscription row; null when absent or no subscription."
+          },
+          "serviceAvailability": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "available",
+              "byok",
+              "unavailable",
+              "unknown",
+              null
+            ],
+            "description": "Account-owned service availability read for new seat occupancy. `available`: usable Token Bank Credits exist; `byok`: explicit account BYOK policy; `unavailable`: no usable Credits and no BYOK; `unknown`: availability read could not be completed; `null` when no availability port is wired or no subscription exists. Non-sensitive; restricted readers receive it."
+          },
+          "serviceUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable reason when serviceAvailability is `unavailable` or `unknown`; null otherwise."
+          },
+          "allocationBlocked": {
+            "type": "boolean"
+          },
+          "anomalyCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "seats_purchased_zero",
+              "seats_over_capacity",
+              null
+            ]
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatOverview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatOverview"
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatExportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatExportResult"
+          }
+        }
+      },
+      "TeamSubscriptionShrinkCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subscriptionId",
+          "expectedVersion",
+          "targetSeats",
+          "idempotencyKey"
+        ],
+        "properties": {
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedVersion": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Current membership subscription version used for optimistic concurrency.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "New licensed seat total; must be between the occupied/term floor and the current seats.",
+            "x-sdkwork-int64-string": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Stable command idempotency key scoped to the caller organization."
+          },
+          "handlingRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Order-owned frozen shrink request reference authorizing the planned future period handling; required when futurePeriods is non-empty."
+          },
+          "futurePeriods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSubscriptionShrinkFuturePeriod"
+            },
+            "description": "Every paid future period the caller has frozen refund evidence for. Membership validates the exact contiguous period/source-order/target set and records it in the same immutable shrink receipt."
+          }
+        }
+      },
+      "TeamSubscriptionShrinkOutcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subscriptionId",
+          "previousSeats",
+          "occupiedSeats",
+          "floorSeats",
+          "targetSeats",
+          "version",
+          "acceptedAt",
+          "replayed",
+          "noOp",
+          "creditCapPostingId",
+          "shrinkId",
+          "handlingRef",
+          "futurePeriods"
+        ],
+        "properties": {
+          "subscriptionId": {
+            "type": "string"
+          },
+          "previousSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats before this shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "occupiedSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Allocated seats counted from active and suspended assignments.",
+            "x-sdkwork-int64-string": true
+          },
+          "floorSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Maximum of the immutable term seat minimum and occupied seats.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats after this shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "version": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Subscription version after the shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "noOp": {
+            "type": "boolean",
+            "description": "True when the requested target equals the current licensed capacity; no version change or cap posting is made."
+          },
+          "creditCapPostingId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Durable pending credit-cap obligation, when a configured rate created one."
+          },
+          "shrinkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Membership-owned immutable shrink receipt id; null for an equal-target no-op."
+          },
+          "handlingRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Echo of the authorized order handling reference, when future paid periods were handled."
+          },
+          "futurePeriods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSubscriptionShrinkFuturePeriod"
+            },
+            "description": "Future paid periods updated and recorded in this receipt; empty for a single-period subscription or equal-target no-op."
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSubscriptionShrinkOutcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "description": "Typed resource data wrapper for a committed team seat shrink.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSubscriptionShrinkOutcome"
+          }
+        }
+      },
+      "TeamSubscriptionShrinkResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/SdkWorkResourceData_TeamSubscriptionShrinkOutcome"
+              }
+            }
+          }
+        ]
+      },
+      "TeamSubscriptionShrinkFuturePeriod": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "periodId",
+          "sourceOrderId",
+          "targetSeats"
+        ],
+        "properties": {
+          "periodId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceOrderId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Paid source order frozen for the future period."
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats after the shrink, confirmed for this future period.",
+            "x-sdkwork-int64-string": true
+          }
+        }
+      },
+      "TeamSeatSourceClaimHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claimId",
+          "assignmentId",
+          "sourceType",
+          "policyId",
+          "departmentId",
+          "state",
+          "createdAt",
+          "closedAt",
+          "closeReason"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string"
+          },
+          "assignmentId": {
+            "type": "string"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external"
+            ]
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "departmentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "released",
+              "revoked"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closeReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TeamSeatChangeLogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "outcome",
+          "reason",
+          "userId",
+          "actorUserId",
+          "actorType",
+          "actorRole",
+          "actorScope",
+          "batchId",
+          "detail",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "success",
+              "skipped",
+              "failure"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorRole": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamSeatAuditEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "subscriptionId",
+          "action",
+          "outcome",
+          "reason",
+          "userId",
+          "actorUserId",
+          "actorType",
+          "actorRole",
+          "actorScope",
+          "batchId",
+          "detail",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "success",
+              "skipped",
+              "failure"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorRole": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "subscriptionId": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamSeatBulkReleaseItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "success",
+              "skipped",
+              "failed"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TeamSeatAssignmentHistoryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assignmentId",
+          "seatNo",
+          "state",
+          "firstSource",
+          "assignedAt",
+          "assignedByUserId",
+          "revokedAt",
+          "revokedReason"
+        ],
+        "properties": {
+          "assignmentId": {
+            "type": "string"
+          },
+          "seatNo": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "revoked"
+            ]
+          },
+          "firstSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ]
+          },
+          "assignedAt": {
+            "type": "string"
+          },
+          "assignedByUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revokedReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TeamSeatDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userId",
+          "firstSource",
+          "supportingSources",
+          "supportingCount",
+          "primarySource",
+          "state",
+          "currentAssignment",
+          "assignments",
+          "sourceClaims",
+          "changeLog"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "firstSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ]
+          },
+          "supportingSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "dept_auto",
+                "dept_login",
+                "external"
+              ]
+            }
+          },
+          "supportingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "primarySource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "dept_auto",
+              "dept_login",
+              "external",
+              null
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "active",
+              "suspended",
+              null
+            ]
+          },
+          "currentAssignment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamSeatAssignment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatAssignmentHistoryEntry"
+            }
+          },
+          "sourceClaims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatSourceClaimHistory"
+            }
+          },
+          "changeLog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatChangeLogEntry"
+            }
+          }
+        }
+      },
+      "TeamSeatBulkReleaseCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userIds"
+        ],
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "idempotencyKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          }
+        }
+      },
+      "TeamSeatBulkReleaseResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "batchId",
+          "items",
+          "successCount",
+          "skippedCount",
+          "failedCount",
+          "seatsUsed",
+          "seatsPurchased"
+        ],
+        "properties": {
+          "batchId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatBulkReleaseItem"
+            }
+          },
+          "successCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skippedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsUsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatsPurchased": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatDetail"
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatBulkReleaseResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatBulkReleaseResult"
+          }
+        }
+      },
+      "SdkWorkResourceData_TeamSeatPolicyDeleteResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/TeamSeatPolicyDeleteResult"
+          }
+        }
+      },
+      "SdkWorkPageData_TeamSeatAuditEntries": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pageInfo"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSeatAuditEntry"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       }

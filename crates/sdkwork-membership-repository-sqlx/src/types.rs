@@ -126,25 +126,74 @@ pub fn default_billing_cycle_for_duration(duration_days: i64) -> &'static str {
     }
 }
 
-/// Seat policy vocabulary: `strict` refuses assignments beyond
-/// `seats_purchased`, `flex_overflow` allows over-assignment (billable
-/// overflow) while still tracking `seats_used` above the licensed capacity.
+/// Seat policy vocabulary as stored and read. `strict` refuses assignments
+/// beyond `seats_purchased`; `flex_overflow` is a legacy value kept readable so
+/// existing rows and overviews stay compatible. New assignments never overflow
+/// under either value, and a policy update may only enable `strict`.
 pub const MEMBERSHIP_SEAT_POLICIES: [&str; 2] = ["strict", "flex_overflow"];
 
-/// Returns true when `value` is a declared seat policy.
+/// Returns true when `value` is a declared seat policy (including the legacy
+/// `flex_overflow` read value).
 pub fn is_valid_membership_seat_policy(value: &str) -> bool {
     MEMBERSHIP_SEAT_POLICIES.contains(&value)
 }
 
+/// Policies a policy-update command may enable. `flex_overflow` stays readable
+/// for legacy rows but can no longer be enabled: team seats are capped at
+/// `seats_purchased` and the only expansion action is `add_seats`.
+pub const MEMBERSHIP_SEAT_POLICY_UPDATES: [&str; 1] = ["strict"];
+
+/// Returns true when `value` is a seat policy a policy update may enable.
+pub fn is_valid_membership_seat_policy_update(value: &str) -> bool {
+    MEMBERSHIP_SEAT_POLICY_UPDATES.contains(&value)
+}
+
+/// Typed validation for a seat policy update target.
+///
+/// The rejection keeps the stable `invalid_seat_policy` reason prefix so HTTP
+/// adapters can map it to a 400 without parsing prose.
+pub fn validate_membership_seat_policy_update(value: &str) -> Result<(), CommerceServiceError> {
+    if is_valid_membership_seat_policy_update(value) {
+        return Ok(());
+    }
+    Err(CommerceServiceError::validation(
+        "invalid_seat_policy: team seat policy must be strict; flex_overflow cannot be enabled",
+    ))
+}
+
 /// Seat assignment lifecycle vocabulary.
-pub const MEMBERSHIP_SEAT_ASSIGNMENT_STATES: [&str; 2] = ["active", "revoked"];
+///
+/// `active` and `suspended` both occupy a licensed seat. Suspension is the
+/// retained placeholder written when the team subscription finally expires
+/// (after grace); renewal revalidates only these rows before restoring them to
+/// `active`. `revoked` is the closed history row (manual release or system
+/// closure) and no longer occupies capacity.
+pub const MEMBERSHIP_SEAT_ASSIGNMENT_STATES: [&str; 3] = ["active", "suspended", "revoked"];
+
+/// Claim lifecycle states. A claim supports an occupied grant while `active`;
+/// `released` is an explicit single-seat release and `revoked` a system/source
+/// loss. Closed claims stay as history (a released LOGIN claim may be followed
+/// by another one on the next login trigger).
+pub const MEMBERSHIP_SEAT_CLAIM_STATES: [&str; 3] = ["active", "released", "revoked"];
+/// Support-source kinds for an occupied commercial team seat.
+pub const MEMBERSHIP_SEAT_SOURCE_TYPES: [&str; 4] =
+    ["direct", "dept_auto", "dept_login", "external"];
+/// Department allocation policy trigger kinds.
+pub const MEMBERSHIP_SEAT_ALLOCATION_TYPES: [&str; 2] = ["auto", "login"];
+/// Department allocation policy lifecycle.
+pub const MEMBERSHIP_SEAT_POLICY_STATES: [&str; 2] = ["active", "deleted"];
+/// Per-subscription blacklist lifecycle.
+pub const MEMBERSHIP_SEAT_BLACKLIST_STATES: [&str; 2] = ["active", "removed"];
+/// Why a covered, eligible member was not allocated an auto seat.
+pub const MEMBERSHIP_SEAT_UNMET_REASONS: [&str; 1] = ["capacity_exhausted"];
 
 /// Paid-order action that expands an existing organization subscription's
 /// licensed seat capacity.
 ///
 /// `add_seats` is fulfilled by incrementing
 /// `membership_subscription.seats_purchased` for the buyer organization's
-/// active/`grace_period` subscription of the same plan family. It never creates
+/// active current paid subscription of the same plan family. It requires an
+/// immutable term snapshot and matching order quote. It never creates
 /// a new subscription or period, never touches `starts_at`/`expires_at`/
 /// `current_period_id`, and never changes `seats_used`; the audit row is written
 /// as `seat_purchase` with metadata `{"seats":N,"mode":"add_seats"}`.
@@ -604,8 +653,13 @@ pub struct SubmitMembershipPurchaseCommand {
     pub grace_days_override: Option<i64>,
     /// When true, `seats` is always the exact seat total, even when it is `1`.
     /// The paid renewal path keeps it false so an omitted quantity preserves
-    /// the existing pool instead of silently shrinking it to one seat.
+    /// the existing pool; renew/upgrade reject any other total because only the
+    /// `add_seats` action may change the licensed seat quantity.
     pub seats_explicit: bool,
+    /// Commercial term facts from the immutable paid-order snapshot. Required
+    /// for a paid team purchase/renewal/upgrade; operator/coupon grants may
+    /// leave it absent, in which case the term has no price snapshot.
+    pub team_term: Option<crate::team_term::MembershipTeamTermCapture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -641,6 +695,11 @@ pub struct FulfillPaidMembershipPurchaseCommand {
     pub paid_amount: i64,
     /// 实付金额的 ISO 4217 币种代码。
     pub currency_code: String,
+    /// Paid-order snapshot used to freeze a new team term. Never sourced from
+    /// the mutable membership catalog.
+    pub team_term: Option<crate::team_term::MembershipTeamTermCapture>,
+    /// Immutable order quote proof required for paid `add_seats` fulfillment.
+    pub seat_expansion_quote: Option<crate::team_term::MembershipSeatExpansionQuote>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -760,6 +819,12 @@ pub struct AdminMembershipPackageItem {
     /// Membership points every assigned seat receives per billing period.
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub seat_points_amount: i64,
+    /// Optional monthly team Credits per seat. `None` keeps the legacy
+    /// package-period points behavior.
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option")]
+    #[serde(rename = "seatMonthlyCreditQuantity")]
+    pub seat_credit_monthly_amount: Option<i64>,
+    pub seat_credit_policy_version: Option<String>,
     pub discount: i64,
     pub status: String,
     pub created_at: String,
@@ -851,7 +916,8 @@ pub struct AdminTeamSubscriptionItem {
     pub seats_used: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub seats_available: i64,
-    /// `strict` or `flex_overflow`.
+    /// `strict`, or the legacy read-only `flex_overflow` (never enables new
+    /// allocations above `seats_purchased`).
     pub seat_policy: String,
     pub auto_assign_seat: bool,
     /// IAM user id of the subscription owner; IAM remains the owner of the
@@ -969,10 +1035,42 @@ pub struct AdminTeamSeatItem {
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     pub seat_no: i64,
     pub assigned_at: String,
+    /// Occupied assignment state: `active` (usable entitlement) or `suspended`
+    /// (the subscription is inactive; the seat is retained and still counts
+    /// against `seats_used` until renewal revalidates or an operator releases it).
+    pub state: String,
     /// Display name snapshotted at assignment time.
     pub member_display_name: Option<String>,
     /// IAM user id of the operator that assigned the seat.
     pub assigned_by_user_id: Option<String>,
+    /// Current supporting source types (display-priority ordered, distinct).
+    #[serde(default)]
+    pub supporting_sources: Vec<String>,
+    /// Number of distinct current supporting source types.
+    #[serde(with = "sdkwork_utils_rust::serde_int64", default)]
+    pub supporting_count: i64,
+    /// Display-primary supporting source.
+    #[serde(default)]
+    pub primary_source: Option<String>,
+    /// Immutable first acquisition source persisted on the grant (the earliest
+    /// source claim, including one that has since closed).
+    #[serde(default)]
+    pub first_source: Option<String>,
+    /// Scoped live IAM display name; never the raw identifier.
+    #[serde(default)]
+    pub member_name: Option<String>,
+    /// Scoped IAM username.
+    #[serde(default)]
+    pub member_username: Option<String>,
+    /// Scoped IAM OneID subject.
+    #[serde(default)]
+    pub member_one_id: Option<String>,
+    /// Scoped IAM email, masked before it leaves the membership domain.
+    #[serde(default)]
+    pub member_email: Option<String>,
+    /// Scoped IAM phone, masked before it leaves the membership domain.
+    #[serde(default)]
+    pub member_phone: Option<String>,
 }
 
 /// Query for the admin/ops organization seat assignment view.
@@ -986,17 +1084,20 @@ pub struct ListAdminTeamSeatsQuery {
     pub subject: AdminMembershipSubject,
     pub organization_id: String,
     pub q: Option<String>,
+    pub source: Option<String>,
+    pub state: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
 
 /// Assign a seat inside an organization from the admin/ops surface.
 ///
-/// Capacity follows the subscription's own `seat_policy`: `strict` refuses an
-/// assignment past `seats_purchased`, `flex_overflow` allows it. The target
-/// must be an active member of the organization (validated through the IAM
-/// directory port), which is what keeps `seats_used` meaningful when an
-/// organization has far more members than purchased seats.
+/// Capacity is always capped at `seats_purchased`, regardless of the stored
+/// `seat_policy`: the legacy `flex_overflow` value grants no allocation
+/// exception. The target must be an active member of the organization
+/// (validated through the IAM directory port), which is what keeps
+/// `seats_used` meaningful when an organization has far more members than
+/// purchased seats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminAssignTeamSeatCommand {
     pub subject: AdminMembershipSubject,
@@ -1212,6 +1313,10 @@ pub struct AdminMembershipPackageMutation {
     pub duration_days: i64,
     pub discount: i64,
     pub status: String,
+    /// Optional new monthly team Credits rate. Both monthly fields must be
+    /// supplied together; omitting both preserves an existing setting.
+    pub seat_credit_monthly_amount: Option<i64>,
+    pub seat_credit_policy_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1375,6 +1480,9 @@ pub struct TeamSubscriptionQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamSeatsQuery {
     pub scope: AppMembershipTeamScope,
+    pub q: Option<String>,
+    pub source: Option<String>,
+    pub state: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -1387,7 +1495,7 @@ pub struct TeamSeatsQuery {
 /// `organization_id` is empty when the answer is the caller's unbound
 /// subscription (bought before any organization was chosen); the surface then
 /// renders the "bind an organization" step instead of the seat directory.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamSubscriptionOverview {
     /// Raw IAM organization id (never a header; resolved from the principal).
@@ -1404,6 +1512,15 @@ pub struct TeamSubscriptionOverview {
     pub status: Option<String>,
     pub starts_at: Option<String>,
     pub expires_at: Option<String>,
+    /// Alias of `status` for the uniform overview read contract.
+    pub subscription_status: Option<String>,
+    /// Alias of `expires_at` for the uniform overview read contract.
+    pub subscription_expires_at: Option<String>,
+    /// Account-owned service availability state: `available`, `byok`,
+    /// `unavailable` or `unknown`; `null` when no availability port is wired.
+    pub service_availability: Option<String>,
+    /// Stable reason when `service_availability` is `unavailable`/`unknown`.
+    pub service_unavailable_reason: Option<String>,
     pub seats_purchased: i64,
     pub seats_used: i64,
     pub seats_available: i64,
@@ -1412,9 +1529,184 @@ pub struct TeamSubscriptionOverview {
     /// Organization binding lifecycle of the reported subscription
     /// (`bound` | `unbound`); absent when the caller has no team subscription.
     pub organization_binding_status: Option<String>,
+    /// Occupied / licensed ratio; `null` (N/A) when `seats_purchased` is zero.
+    pub utilization: Option<f64>,
+    /// Last membership-side subscription mutation timestamp.
+    pub data_updated_at: Option<String>,
+    /// Optimistic-lock version of the underlying team subscription row, for
+    /// version-guarded mutations such as seat shrink. Serialized as a decimal
+    /// string; `0` when the caller has no team subscription.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub subscription_version: i64,
+    /// True when the licensed total is zero (or below the occupied count), so
+    /// seat allocation is blocked until the anomaly is repaired.
+    pub allocation_blocked: bool,
+    /// Stable anomaly code (`seats_purchased_zero` | `seats_over_capacity`).
+    pub anomaly_code: Option<String>,
 }
 
-/// One active organization seat assignment.
+/// Scoped overview for commercial team-seat administration.
+///
+/// Unlike the full subscription overview, this response never carries
+/// organization-wide policy values. A restricted caller sees only the count of
+/// occupied seats inside their resolved scope plus the organization-wide
+/// remaining capacity allowed by the product rule. `has_organization_policy`
+/// is a non-sensitive hint that a policy may be sustaining seats without
+/// exposing its department, type, creator, or settings.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatOverview {
+    pub organization_id: String,
+    pub has_subscription: bool,
+    /// `all_organization` or `departments`.
+    pub management_scope: String,
+    pub in_scope_seats_used: i64,
+    pub organization_seats_available: i64,
+    pub has_organization_policy: bool,
+    pub can_manage_policies: bool,
+    pub can_export: bool,
+    /// Licensed seat total, preserved verbatim (never clamped to one).
+    pub seats_purchased: i64,
+    /// Organization-wide occupied seats (active + suspended).
+    pub seats_used: i64,
+    /// Occupied / purchased ratio; `null` (N/A) when `seats_purchased` is zero.
+    pub utilization: Option<f64>,
+    /// Last membership-side subscription mutation timestamp.
+    pub data_updated_at: Option<String>,
+    /// Optimistic-lock version of the underlying team subscription row, for
+    /// version-guarded mutations such as seat shrink. Serialized as a decimal
+    /// string; `0` when the organization has no team subscription.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub subscription_version: i64,
+    /// Lifecycle status of the underlying team subscription row.
+    pub subscription_status: Option<String>,
+    /// Expiry of the underlying team subscription row, when present.
+    pub subscription_expires_at: Option<String>,
+    /// Account-owned service availability state: `available`, `byok`,
+    /// `unavailable` or `unknown`; `null` when no availability port is wired.
+    pub service_availability: Option<String>,
+    /// Stable reason when `service_availability` is `unavailable`/`unknown`.
+    pub service_unavailable_reason: Option<String>,
+    /// True when seats_purchased is zero or below seats_used.
+    pub allocation_blocked: bool,
+    /// Stable anomaly code (`seats_purchased_zero` | `seats_over_capacity`).
+    pub anomaly_code: Option<String>,
+}
+
+/// Input for a scoped commercial team-seat export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportTeamSeatsQuery {
+    pub scope: AppMembershipTeamScope,
+    pub q: Option<String>,
+    /// `active`, `suspended`, or empty for both occupied states.
+    pub state: Option<String>,
+    /// `direct` | `dept_auto` | `dept_login` | `external`.
+    pub source: Option<String>,
+}
+
+/// Backend-admin variant of the scoped commercial team-seat export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminExportTeamSeatsQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub q: Option<String>,
+    pub state: Option<String>,
+    pub source: Option<String>,
+}
+
+/// CSV export result. `truncated` is explicit when the deterministic row cap
+/// prevented exporting every member inside the caller's scope.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatExportResult {
+    pub file_name: String,
+    pub csv: String,
+    pub row_count: i64,
+    pub truncated: bool,
+}
+
+/// Backend-admin wire form with the int64 row count carried as a decimal string.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatExportResult {
+    pub file_name: String,
+    pub csv: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub row_count: i64,
+    pub truncated: bool,
+}
+
+/// Query for the org-scoped backend commercial team-seat overview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminTeamSeatOverviewQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+}
+
+/// Backend-admin wire form of [`TeamSeatOverview`] with int64-string counts.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatOverview {
+    pub organization_id: String,
+    pub has_subscription: bool,
+    pub management_scope: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub in_scope_seats_used: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub organization_seats_available: i64,
+    pub has_organization_policy: bool,
+    pub can_manage_policies: bool,
+    pub can_export: bool,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_purchased: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_used: i64,
+    pub utilization: Option<f64>,
+    pub data_updated_at: Option<String>,
+    /// Optimistic-lock version of the underlying team subscription row;
+    /// serialized as a decimal string.
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub subscription_version: i64,
+    /// Lifecycle status of the underlying team subscription row.
+    pub subscription_status: Option<String>,
+    /// Expiry of the underlying team subscription row, when present.
+    pub subscription_expires_at: Option<String>,
+    /// Account-owned service availability state: `available`, `byok`,
+    /// `unavailable` or `unknown`; `null` when no availability port is wired.
+    pub service_availability: Option<String>,
+    /// Stable reason when `service_availability` is `unavailable`/`unknown`.
+    pub service_unavailable_reason: Option<String>,
+    pub allocation_blocked: bool,
+    pub anomaly_code: Option<String>,
+}
+
+impl From<TeamSeatOverview> for AdminTeamSeatOverview {
+    fn from(value: TeamSeatOverview) -> Self {
+        Self {
+            organization_id: value.organization_id,
+            has_subscription: value.has_subscription,
+            management_scope: value.management_scope,
+            in_scope_seats_used: value.in_scope_seats_used,
+            organization_seats_available: value.organization_seats_available,
+            has_organization_policy: value.has_organization_policy,
+            can_manage_policies: value.can_manage_policies,
+            can_export: value.can_export,
+            seats_purchased: value.seats_purchased,
+            seats_used: value.seats_used,
+            utilization: value.utilization,
+            data_updated_at: value.data_updated_at,
+            subscription_version: value.subscription_version,
+            subscription_status: value.subscription_status,
+            subscription_expires_at: value.subscription_expires_at,
+            service_availability: value.service_availability,
+            service_unavailable_reason: value.service_unavailable_reason,
+            allocation_blocked: value.allocation_blocked,
+            anomaly_code: value.anomaly_code,
+        }
+    }
+}
+
+/// One occupied (`active` or `suspended`) organization seat assignment.
 ///
 /// Membership owns the assignment row only. Member identity, role, and contact
 /// data stay IAM-owned and are composed by the caller from the IAM roster.
@@ -1427,6 +1719,252 @@ pub struct TeamSeatAssignment {
     pub membership_id: Option<String>,
     pub seat_no: i64,
     pub assigned_at: String,
+    /// `active` (usable entitlement) or `suspended` (retained placeholder on an
+    /// inactive subscription). Both states occupy a seat and count in
+    /// `seats_used`; a suspended row is only restored by renewal revalidation.
+    pub state: String,
+    /// Current supporting source types (display-priority ordered, distinct):
+    /// `direct`, `dept_auto`, `dept_login`, `external`. The claim count never
+    /// changes the occupied-seat count.
+    #[serde(default)]
+    pub supporting_sources: Vec<String>,
+    /// Number of distinct current supporting source types.
+    #[serde(default)]
+    pub supporting_count: i64,
+    /// Display-primary source: the first entry of `supporting_sources`.
+    #[serde(default)]
+    pub primary_source: Option<String>,
+    /// Immutable first acquisition source persisted on the grant.
+    #[serde(default)]
+    pub first_source: Option<String>,
+    /// Snapshot display name captured at assignment time.
+    #[serde(default)]
+    pub member_display_name: Option<String>,
+    /// Scoped live IAM display name.
+    #[serde(default)]
+    pub member_name: Option<String>,
+    #[serde(default)]
+    pub member_username: Option<String>,
+    #[serde(default)]
+    pub member_one_id: Option<String>,
+    /// Masked scoped IAM email.
+    #[serde(default)]
+    pub member_email: Option<String>,
+    /// Masked scoped IAM phone.
+    #[serde(default)]
+    pub member_phone: Option<String>,
+}
+
+/// One source claim (active or closed) shown in the seat detail history.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatSourceClaimHistory {
+    pub claim_id: String,
+    pub assignment_id: String,
+    pub source_type: String,
+    pub policy_id: Option<String>,
+    pub department_id: Option<String>,
+    pub state: String,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+    pub close_reason: Option<String>,
+}
+
+/// One grant row (active, suspended, released or revoked) in seat history.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatAssignmentHistoryEntry {
+    pub assignment_id: String,
+    pub seat_no: i64,
+    pub state: String,
+    pub first_source: Option<String>,
+    pub assigned_at: String,
+    pub assigned_by_user_id: Option<String>,
+    pub revoked_at: Option<String>,
+    pub revoked_reason: Option<String>,
+}
+
+/// Backend int64-string wire variant of the assignment history row.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatAssignmentHistoryEntry {
+    pub assignment_id: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seat_no: i64,
+    pub state: String,
+    pub first_source: Option<String>,
+    pub assigned_at: String,
+    pub assigned_by_user_id: Option<String>,
+    pub revoked_at: Option<String>,
+    pub revoked_reason: Option<String>,
+}
+
+/// One audited seat change-log entry. `detail` is already sanitized (raw
+/// export search terms and contact fields are omitted).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatChangeLogEntry {
+    pub id: String,
+    pub action: String,
+    /// `success` | `skipped` | `failure` (metadata `outcome`, else action).
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub user_id: Option<String>,
+    pub actor_user_id: Option<String>,
+    /// Change-log `operator_type` (`user` or `system`).
+    pub actor_type: Option<String>,
+    pub actor_role: Option<String>,
+    pub actor_scope: Option<String>,
+    pub batch_id: Option<String>,
+    /// Sanitized metadata for the audit surface.
+    pub detail: serde_json::Value,
+    pub created_at: String,
+}
+
+/// Seat detail/history for the app surface: current support plus every
+/// assignment, source claim and seat change-log row for one member.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatDetail {
+    pub user_id: String,
+    pub first_source: Option<String>,
+    pub supporting_sources: Vec<String>,
+    pub supporting_count: i64,
+    pub primary_source: Option<String>,
+    pub state: Option<String>,
+    pub current_assignment: Option<TeamSeatAssignment>,
+    pub assignments: Vec<TeamSeatAssignmentHistoryEntry>,
+    pub source_claims: Vec<TeamSeatSourceClaimHistory>,
+    pub change_log: Vec<TeamSeatChangeLogEntry>,
+}
+
+/// Backend int64-string wire variant of [`TeamSeatDetail`].
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatDetail {
+    pub user_id: String,
+    pub first_source: Option<String>,
+    pub supporting_sources: Vec<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub supporting_count: i64,
+    pub primary_source: Option<String>,
+    pub state: Option<String>,
+    pub current_assignment: Option<AdminTeamSeatItem>,
+    pub assignments: Vec<AdminTeamSeatAssignmentHistoryEntry>,
+    pub source_claims: Vec<TeamSeatSourceClaimHistory>,
+    pub change_log: Vec<TeamSeatChangeLogEntry>,
+}
+
+/// One audited seat change-log row for the seat audit list surface.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatAuditEntry {
+    pub id: String,
+    pub subscription_id: String,
+    pub action: String,
+    pub outcome: String,
+    pub reason: Option<String>,
+    pub user_id: Option<String>,
+    pub actor_user_id: Option<String>,
+    pub actor_type: Option<String>,
+    pub actor_role: Option<String>,
+    pub actor_scope: Option<String>,
+    pub batch_id: Option<String>,
+    pub detail: serde_json::Value,
+    pub created_at: String,
+}
+
+/// One requested user in a bulk-release batch.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatBulkReleaseItem {
+    pub user_id: String,
+    /// `success` | `skipped` | `failed`.
+    pub status: String,
+    /// Stable machine-readable reason (null for success).
+    pub reason: Option<String>,
+}
+
+/// Per-item bulk-release result for the app surface.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatBulkReleaseResult {
+    pub batch_id: String,
+    pub items: Vec<TeamSeatBulkReleaseItem>,
+    pub success_count: i64,
+    pub skipped_count: i64,
+    pub failed_count: i64,
+    pub seats_used: i64,
+    pub seats_purchased: i64,
+}
+
+/// Backend int64-string wire variant of the bulk-release result.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatBulkReleaseResult {
+    pub batch_id: String,
+    pub items: Vec<TeamSeatBulkReleaseItem>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub success_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub skipped_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub failed_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_used: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_purchased: i64,
+}
+
+/// Query for one member's seat detail/history (app surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamSeatDetailQuery {
+    pub scope: AppMembershipTeamScope,
+    pub target_user_id: String,
+}
+
+/// Query for one member's seat detail/history (backend surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminTeamSeatDetailQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+}
+
+/// Query for the seat audit list (app surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListTeamSeatAuditQuery {
+    pub scope: AppMembershipTeamScope,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// Query for the seat audit list (backend surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListAdminTeamSeatAuditQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// Bulk release command (app surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkReleaseTeamSeatsCommand {
+    pub scope: AppMembershipTeamScope,
+    pub user_ids: Vec<String>,
+    pub request_id: Option<String>,
+    pub requested_at: String,
+}
+
+/// Bulk release command (backend surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminBulkReleaseTeamSeatsCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub user_ids: Vec<String>,
+    pub request_id: Option<String>,
+    pub requested_at: String,
 }
 
 /// Assign a seat to an active organization member.
@@ -1530,6 +2068,405 @@ impl From<&TeamSeatReconciliation> for AdminTeamSeatReconciliation {
             seats_purchased: value.seats_purchased,
         }
     }
+}
+
+/// One department allocation policy bound to the current team subscription.
+///
+/// `allocation_type` is `auto` (immediately allocate covered members) or
+/// `login` (allocate only when an explicit login trigger fires).
+/// `allocated_count` is the number of occupied grants with an active claim from
+/// this policy; `unmet_count` is the number of covered, eligible members an
+/// `auto` policy cannot seat because capacity is exhausted. A `login` policy
+/// never reports unmet candidates (not logging in is not an unmet seat).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatPolicy {
+    pub policy_id: String,
+    pub department_id: String,
+    pub allocation_type: String,
+    pub state: String,
+    pub created_by_user_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub allocated_count: i64,
+    pub unmet_count: i64,
+}
+
+/// One covered, eligible member an `auto` policy could not seat.
+///
+/// The list is read-only: querying it never creates a claim, grant, or seat.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatUnmetCandidate {
+    pub policy_id: String,
+    /// The policy's department.
+    pub department_id: String,
+    pub allocation_type: String,
+    pub user_id: String,
+    /// The member's deepest assigned department within the policy coverage.
+    pub member_department_id: String,
+    /// `capacity_exhausted` today.
+    pub reason: String,
+}
+
+/// One active member blacklist entry inside a team seat pool.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatBlacklistEntry {
+    pub user_id: String,
+    pub reason: Option<String>,
+    pub state: String,
+    pub added_by_user_id: String,
+    pub added_at: String,
+}
+
+/// Result of deleting one department policy.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatPolicyDeleteResult {
+    pub policy_id: String,
+    /// Grants closed because the released policy was their last support.
+    pub released_count: i64,
+    /// Grants kept because another supporting claim remained, or the kept
+    /// policy was converted to DIRECT.
+    pub retained_count: i64,
+    /// Grants whose final policy support was converted to a DIRECT claim.
+    pub converted_to_direct_count: i64,
+    pub seats_used: i64,
+    pub seats_purchased: i64,
+}
+
+/// Result of removing a member from the seat blacklist and re-evaluating AUTO
+/// policy coverage. LOGIN still waits for the next login trigger and a released
+/// DIRECT claim is never restored automatically.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSeatBlacklistResult {
+    pub user_id: String,
+    pub removed: bool,
+    /// Grants revoked by the blacklist change itself.
+    pub revoked_grant_count: i64,
+    /// New AUTO grants created immediately after the blacklist removal.
+    pub allocated_count: i64,
+    pub seats_used: i64,
+    pub seats_purchased: i64,
+}
+
+/// List the active department allocation policies of the current subscription.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListTeamSeatPoliciesQuery {
+    pub scope: AppMembershipTeamScope,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// Create one department policy (`auto` or `login`) for the current pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateTeamSeatPolicyCommand {
+    pub scope: AppMembershipTeamScope,
+    pub department_id: String,
+    pub allocation_type: String,
+    pub requested_at: String,
+}
+
+/// Change the allocation type of an existing department policy.
+///
+/// `auto` -> `login` keeps the occupied grants and turns their claims into
+/// retained DEPT_LOGIN supports; future seats wait for a login trigger.
+/// `login` -> `auto` converts retained claims and immediately evaluates the
+/// covered members for allocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateTeamSeatPolicyAllocationCommand {
+    pub scope: AppMembershipTeamScope,
+    pub policy_id: String,
+    pub allocation_type: String,
+    pub requested_at: String,
+}
+
+/// Delete one policy. `keep_assigned = true` converts a grant that would lose
+/// its final support to a DIRECT claim; `false` releases it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteTeamSeatPolicyCommand {
+    pub scope: AppMembershipTeamScope,
+    pub policy_id: String,
+    pub keep_assigned: bool,
+    pub requested_at: String,
+}
+
+/// List the read-only unmet candidates of `auto` policies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListTeamSeatUnmetQuery {
+    pub scope: AppMembershipTeamScope,
+    pub policy_id: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// List the active blacklist entries of the current pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListTeamSeatBlacklistQuery {
+    pub scope: AppMembershipTeamScope,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// Add one active organization member to the seat blacklist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddTeamSeatBlacklistCommand {
+    pub scope: AppMembershipTeamScope,
+    pub target_user_id: String,
+    pub reason: Option<String>,
+    pub requested_at: String,
+}
+
+/// Remove one member from the seat blacklist, re-evaluating AUTO only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveTeamSeatBlacklistCommand {
+    pub scope: AppMembershipTeamScope,
+    pub target_user_id: String,
+    pub requested_at: String,
+}
+
+/// Explicit LOGIN/use trigger for one organization member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerTeamSeatLoginCommand {
+    pub scope: AppMembershipTeamScope,
+    pub target_user_id: String,
+    pub requested_at: String,
+}
+
+/// Trusted system/self login trigger for the authenticated member of a team.
+///
+/// Unlike [`TriggerTeamSeatLoginCommand`] there is no target-user selector and
+/// no manager capability check: an in-process system caller (for example the
+/// CloudRouter admission path) acts for the already authenticated user named by
+/// `user_id`. All ids are server-resolved from the verified request context;
+/// a client never supplies them. The trigger only allocates through a `login`
+/// department policy covering that user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemTeamSeatLoginCommand {
+    pub tenant_id: String,
+    pub organization_id: String,
+    pub user_id: String,
+    pub requested_at: String,
+}
+
+/// Backend-admin projection of [`TeamSeatPolicy`] with int64-string counters.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatPolicy {
+    pub policy_id: String,
+    pub department_id: String,
+    pub allocation_type: String,
+    pub state: String,
+    pub created_by_user_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub allocated_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub unmet_count: i64,
+}
+
+impl From<&TeamSeatPolicy> for AdminTeamSeatPolicy {
+    fn from(value: &TeamSeatPolicy) -> Self {
+        Self {
+            policy_id: value.policy_id.clone(),
+            department_id: value.department_id.clone(),
+            allocation_type: value.allocation_type.clone(),
+            state: value.state.clone(),
+            created_by_user_id: value.created_by_user_id.clone(),
+            created_at: value.created_at.clone(),
+            updated_at: value.updated_at.clone(),
+            allocated_count: value.allocated_count,
+            unmet_count: value.unmet_count,
+        }
+    }
+}
+
+/// Backend-admin projection of [`TeamSeatUnmetCandidate`].
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatUnmetCandidate {
+    pub policy_id: String,
+    pub department_id: String,
+    pub allocation_type: String,
+    pub user_id: String,
+    pub member_department_id: String,
+    pub reason: String,
+}
+
+impl From<&TeamSeatUnmetCandidate> for AdminTeamSeatUnmetCandidate {
+    fn from(value: &TeamSeatUnmetCandidate) -> Self {
+        Self {
+            policy_id: value.policy_id.clone(),
+            department_id: value.department_id.clone(),
+            allocation_type: value.allocation_type.clone(),
+            user_id: value.user_id.clone(),
+            member_department_id: value.member_department_id.clone(),
+            reason: value.reason.clone(),
+        }
+    }
+}
+
+/// Backend-admin projection of [`TeamSeatBlacklistEntry`].
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatBlacklistEntry {
+    pub user_id: String,
+    pub reason: Option<String>,
+    pub state: String,
+    pub added_by_user_id: String,
+    pub added_at: String,
+}
+
+impl From<&TeamSeatBlacklistEntry> for AdminTeamSeatBlacklistEntry {
+    fn from(value: &TeamSeatBlacklistEntry) -> Self {
+        Self {
+            user_id: value.user_id.clone(),
+            reason: value.reason.clone(),
+            state: value.state.clone(),
+            added_by_user_id: value.added_by_user_id.clone(),
+            added_at: value.added_at.clone(),
+        }
+    }
+}
+
+/// Backend-admin projection of [`TeamSeatPolicyDeleteResult`].
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatPolicyDeleteResult {
+    pub policy_id: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub released_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub retained_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub converted_to_direct_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_used: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_purchased: i64,
+}
+
+impl From<&TeamSeatPolicyDeleteResult> for AdminTeamSeatPolicyDeleteResult {
+    fn from(value: &TeamSeatPolicyDeleteResult) -> Self {
+        Self {
+            policy_id: value.policy_id.clone(),
+            released_count: value.released_count,
+            retained_count: value.retained_count,
+            converted_to_direct_count: value.converted_to_direct_count,
+            seats_used: value.seats_used,
+            seats_purchased: value.seats_purchased,
+        }
+    }
+}
+
+/// Backend-admin projection of [`TeamSeatBlacklistResult`].
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTeamSeatBlacklistResult {
+    pub user_id: String,
+    pub removed: bool,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub revoked_grant_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub allocated_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_used: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    pub seats_purchased: i64,
+}
+
+impl From<&TeamSeatBlacklistResult> for AdminTeamSeatBlacklistResult {
+    fn from(value: &TeamSeatBlacklistResult) -> Self {
+        Self {
+            user_id: value.user_id.clone(),
+            removed: value.removed,
+            revoked_grant_count: value.revoked_grant_count,
+            allocated_count: value.allocated_count,
+            seats_used: value.seats_used,
+            seats_purchased: value.seats_purchased,
+        }
+    }
+}
+
+/// Admin query for department policies of one organization pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListAdminTeamSeatPoliciesQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminCreateTeamSeatPolicyCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub department_id: String,
+    pub allocation_type: String,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUpdateTeamSeatPolicyAllocationCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub policy_id: String,
+    pub allocation_type: String,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminDeleteTeamSeatPolicyCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub policy_id: String,
+    pub keep_assigned: bool,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListAdminTeamSeatUnmetQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub policy_id: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListAdminTeamSeatBlacklistQuery {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminAddTeamSeatBlacklistCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+    pub reason: Option<String>,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminRemoveTeamSeatBlacklistCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+    pub requested_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminTriggerTeamSeatLoginCommand {
+    pub subject: AdminMembershipSubject,
+    pub organization_id: String,
+    pub target_user_id: String,
+    pub requested_at: String,
 }
 
 pub trait AppMembershipStore {
@@ -1674,25 +2611,68 @@ pub trait AppMembershipStore {
         query: TeamSubscriptionQuery,
     ) -> AppMembershipReadFuture<'a, TeamSubscriptionOverview>;
 
+    /// Scoped commercial seat overview with no organization-wide policy values.
+    fn load_team_seat_overview<'a>(
+        &'a self,
+        query: TeamSubscriptionQuery,
+    ) -> AppMembershipReadFuture<'a, TeamSeatOverview>;
+
+    /// Export the scoped occupied commercial-team-seat roster as CSV.
+    fn export_team_seats<'a>(
+        &'a self,
+        query: ExportTeamSeatsQuery,
+    ) -> AppMembershipReadFuture<'a, TeamSeatExportResult>;
+
     /// Organization seat assignments: one row per active seat.
     fn load_team_seats<'a>(
         &'a self,
         query: TeamSeatsQuery,
     ) -> AppMembershipReadFuture<'a, SdkWorkPageData<TeamSeatAssignment>>;
 
+    /// Seat detail/history for one member: current support, immutable
+    /// `firstSource`, every assignment, source claim and seat change-log row.
+    fn load_team_seat_detail<'a>(
+        &'a self,
+        query: TeamSeatDetailQuery,
+    ) -> AppMembershipReadFuture<'a, TeamSeatDetail>;
+
+    /// Release multiple seats in one batch with per-item results. DIRECT and
+    /// LOGIN-only grants are released; AUTO-supported and external-only grants
+    /// are reported as skipped instead of aborting the batch.
+    fn bulk_release_team_seats<'a>(
+        &'a self,
+        command: BulkReleaseTeamSeatsCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatBulkReleaseResult>;
+
+    /// Page the append-only seat change log for a full-organization seat-read
+    /// grant (failures included; PII/raw export search terms omitted).
+    fn list_team_seat_audit<'a>(
+        &'a self,
+        query: ListTeamSeatAuditQuery,
+    ) -> AppMembershipReadFuture<'a, SdkWorkPageData<TeamSeatAuditEntry>>;
+
     /// Assign the lowest free seat to an active organization member.
+    ///
+    /// Idempotent: a repeat call for the same active subscription + user
+    /// returns the existing assignment without consuming another seat.
     fn assign_team_seat<'a>(
         &'a self,
         command: AssignTeamSeatCommand,
     ) -> AppMembershipReadFuture<'a, TeamSeatAssignment>;
 
     /// Revoke an active seat assignment.
+    ///
+    /// Idempotent: releasing a user with no active assignment succeeds
+    /// without touching any counter, audit row, or other assignment.
     fn revoke_team_seat<'a>(
         &'a self,
         command: RevokeTeamSeatCommand,
     ) -> AppMembershipReadFuture<'a, ()>;
 
     /// Update the team subscription seat policy and auto-assign flag.
+    ///
+    /// Only `strict` may be enabled; the legacy `flex_overflow` value is
+    /// readable but rejected as a validation error on update.
     fn update_team_seat_policy<'a>(
         &'a self,
         command: UpdateTeamSeatPolicyCommand,
@@ -1725,6 +2705,68 @@ pub trait AppMembershipStore {
         &'a self,
         command: BindTeamSubscriptionCommand,
     ) -> AppMembershipReadFuture<'a, TeamSubscriptionOverview>;
+
+    fn shrink_team_subscription<'a>(
+        &'a self,
+        command: crate::TeamSubscriptionShrinkCommand,
+    ) -> AppMembershipReadFuture<'a, crate::TeamSubscriptionShrinkOutcome>;
+
+    /// Page the active department allocation policies of the current pool.
+    fn list_team_seat_policies<'a>(
+        &'a self,
+        query: ListTeamSeatPoliciesQuery,
+    ) -> AppMembershipReadFuture<'a, SdkWorkPageData<TeamSeatPolicy>>;
+
+    /// Create one department policy. An `auto` policy immediately reconciles
+    /// and allocates covered members; a `login` policy only records the trigger.
+    fn create_team_seat_policy<'a>(
+        &'a self,
+        command: CreateTeamSeatPolicyCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatPolicy>;
+
+    /// Change an existing policy's allocation type and reconcile its claims.
+    fn update_team_seat_policy_allocation<'a>(
+        &'a self,
+        command: UpdateTeamSeatPolicyAllocationCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatPolicy>;
+
+    /// Delete one policy, releasing lost-support grants or converting their
+    /// final support to DIRECT when `keep_assigned` is true.
+    fn delete_team_seat_policy<'a>(
+        &'a self,
+        command: DeleteTeamSeatPolicyCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatPolicyDeleteResult>;
+
+    /// Read-only unmet candidates of `auto` policies (never consumes a seat).
+    fn list_team_seat_unmet_candidates<'a>(
+        &'a self,
+        query: ListTeamSeatUnmetQuery,
+    ) -> AppMembershipReadFuture<'a, SdkWorkPageData<TeamSeatUnmetCandidate>>;
+
+    /// Page the active per-subscription seat blacklist.
+    fn list_team_seat_blacklist<'a>(
+        &'a self,
+        query: ListTeamSeatBlacklistQuery,
+    ) -> AppMembershipReadFuture<'a, SdkWorkPageData<TeamSeatBlacklistEntry>>;
+
+    /// Blacklist one member in this pool: revoke every occupied grant and
+    /// close every active claim (any source), blocking all future allocation.
+    fn add_team_seat_blacklist<'a>(
+        &'a self,
+        command: AddTeamSeatBlacklistCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatBlacklistEntry>;
+
+    /// Remove one member from the blacklist and re-evaluate AUTO policies only.
+    fn remove_team_seat_blacklist<'a>(
+        &'a self,
+        command: RemoveTeamSeatBlacklistCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatBlacklistResult>;
+
+    /// Explicit login/use trigger for one member's covered DEPT_LOGIN policy.
+    fn trigger_team_seat_login<'a>(
+        &'a self,
+        command: TriggerTeamSeatLoginCommand,
+    ) -> AppMembershipReadFuture<'a, TeamSeatAssignment>;
 }
 
 /// Operator command that opens or extends an organization (team) seat
@@ -1760,6 +2802,11 @@ pub struct AdminGrantTeamSubscriptionCommand {
 }
 
 pub trait AdminMembershipStore {
+    fn shrink_team_subscription<'a>(
+        &'a self,
+        command: crate::TeamSubscriptionShrinkCommand,
+    ) -> AdminMembershipFuture<'a, crate::TeamSubscriptionShrinkOutcome>;
+
     fn list_admin_membership_plans<'a>(
         &'a self,
         query: ListAdminMembershipPlansQuery,
@@ -1864,17 +2911,48 @@ pub trait AdminMembershipStore {
     /// Organization seat assignments for the admin/ops surface.
     ///
     /// Membership-owned rows only; `seats_purchased` is not an upper bound here
-    /// because a `flex_overflow` subscription may legitimately hold more active
-    /// assignments than purchased seats.
+    /// because a legacy `flex_overflow` subscription may already hold more
+    /// active assignments than purchased seats; the ops surface must see them.
     fn list_admin_team_seats<'a>(
         &'a self,
         query: ListAdminTeamSeatsQuery,
     ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatItem>>;
 
+    /// Admin seat detail/history for one member.
+    fn load_admin_team_seat_detail<'a>(
+        &'a self,
+        query: AdminTeamSeatDetailQuery,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatDetail>;
+
+    /// Admin bulk release with per-item results.
+    fn bulk_release_admin_team_seats<'a>(
+        &'a self,
+        command: AdminBulkReleaseTeamSeatsCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatBulkReleaseResult>;
+
+    /// Admin seat change-log audit page.
+    fn list_admin_team_seat_audit<'a>(
+        &'a self,
+        query: ListAdminTeamSeatAuditQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<TeamSeatAuditEntry>>;
+
+    /// Export one organization's occupied commercial-team-seat roster.
+    fn export_admin_team_seats<'a>(
+        &'a self,
+        query: AdminExportTeamSeatsQuery,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatExportResult>;
+
+    /// Read the scoped backend commercial team-seat overview.
+    fn load_admin_team_seat_overview<'a>(
+        &'a self,
+        query: AdminTeamSeatOverviewQuery,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatOverview>;
+
     /// Assign a seat to an active organization member from the admin surface.
     ///
-    /// Enforces the subscription `seat_policy`, refuses a duplicate active seat,
-    /// and validates the target against the IAM directory port.
+    /// Enforces the `seats_purchased` cap, returns the existing active
+    /// assignment on a repeat call (idempotent), and validates the target
+    /// against the IAM directory port.
     fn assign_admin_team_seat<'a>(
         &'a self,
         command: AdminAssignTeamSeatCommand,
@@ -1908,6 +2986,60 @@ pub trait AdminMembershipStore {
         command: AdminAllocateTeamSeatsCommand,
     ) -> AdminMembershipFuture<'a, Vec<AdminTeamSeatItem>>;
 
+    /// Admin read of the active department seat policies.
+    fn list_admin_team_seat_policies<'a>(
+        &'a self,
+        query: ListAdminTeamSeatPoliciesQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatPolicy>>;
+
+    /// Admin create of a department seat policy.
+    fn create_admin_team_seat_policy<'a>(
+        &'a self,
+        command: AdminCreateTeamSeatPolicyCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatPolicy>;
+
+    /// Admin allocation-type update of a department seat policy.
+    fn update_admin_team_seat_policy_allocation<'a>(
+        &'a self,
+        command: AdminUpdateTeamSeatPolicyAllocationCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatPolicy>;
+
+    /// Admin delete of a department seat policy (release or keep-convert).
+    fn delete_admin_team_seat_policy<'a>(
+        &'a self,
+        command: AdminDeleteTeamSeatPolicyCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatPolicyDeleteResult>;
+
+    /// Admin read of the unmet AUTO-policy candidates (read-only).
+    fn list_admin_team_seat_unmet_candidates<'a>(
+        &'a self,
+        query: ListAdminTeamSeatUnmetQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatUnmetCandidate>>;
+
+    /// Admin read of the active seat blacklist.
+    fn list_admin_team_seat_blacklist<'a>(
+        &'a self,
+        query: ListAdminTeamSeatBlacklistQuery,
+    ) -> AdminMembershipFuture<'a, SdkWorkPageData<AdminTeamSeatBlacklistEntry>>;
+
+    /// Admin add of one member to the seat blacklist.
+    fn add_admin_team_seat_blacklist<'a>(
+        &'a self,
+        command: AdminAddTeamSeatBlacklistCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatBlacklistEntry>;
+
+    /// Admin removal of one member from the seat blacklist (AUTO re-evaluated).
+    fn remove_admin_team_seat_blacklist<'a>(
+        &'a self,
+        command: AdminRemoveTeamSeatBlacklistCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatBlacklistResult>;
+
+    /// Admin explicit LOGIN/use trigger for one member.
+    fn trigger_admin_team_seat_login<'a>(
+        &'a self,
+        command: AdminTriggerTeamSeatLoginCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSeatItem>;
+
     /// Opens or extends an organization (team) seat subscription.
     ///
     /// Reuses the paid fulfillment path (plan/package resolution, seat pool,
@@ -1930,6 +3062,22 @@ mod catalog_classification_tests {
         assert!(is_valid_membership_purchase_model("one_time"));
         assert!(!is_valid_membership_purchase_model("mixed"));
         assert!(!is_valid_membership_purchase_model(""));
+    }
+
+    #[test]
+    fn seat_policy_updates_only_enable_strict_while_flex_stays_readable() {
+        assert!(is_valid_membership_seat_policy("strict"));
+        assert!(is_valid_membership_seat_policy("flex_overflow"));
+        assert!(is_valid_membership_seat_policy_update("strict"));
+        assert!(!is_valid_membership_seat_policy_update("flex_overflow"));
+        assert!(validate_membership_seat_policy_update("strict").is_ok());
+        let error = validate_membership_seat_policy_update("flex_overflow")
+            .expect_err("flex_overflow must never be an update target");
+        assert_eq!(
+            error.kind(),
+            &sdkwork_contract_service::CommerceServiceErrorKind::Validation
+        );
+        assert!(error.message().contains("invalid_seat_policy"));
     }
 
     #[test]

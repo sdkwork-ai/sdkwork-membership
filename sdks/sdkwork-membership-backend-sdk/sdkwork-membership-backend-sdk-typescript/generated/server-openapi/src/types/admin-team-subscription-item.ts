@@ -13,7 +13,7 @@ export interface AdminTeamSubscriptionItem {
   seatsPurchased: string;
   seatsUsed: string;
   seatsAvailable: string;
-  /** `strict` refuses assignments beyond seatsPurchased; `flex_overflow` allows billable over-assignment. */
+  /** Readable stored policy. `strict` caps assignments at seatsPurchased; `flex_overflow` is a legacy read-only value that grants no allocation exception and cannot be enabled by a policy update. */
   seatPolicy: 'strict' | 'flex_overflow';
   autoAssignSeat: boolean;
   /** IAM user id of the subscription owner. */
