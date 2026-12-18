@@ -73,6 +73,7 @@ function loadTsconfigAliases() {
 export default defineConfig({
   plugins: [forceLocalReactPlugin(), react()],
   resolve: {
+    extensions: [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".json"],
     dedupe: ["react", "react-dom"],
     alias: [
       ...loadLocalReactAliases(),

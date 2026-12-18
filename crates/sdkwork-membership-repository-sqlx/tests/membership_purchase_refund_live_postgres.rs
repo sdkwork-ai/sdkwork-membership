@@ -704,7 +704,7 @@ async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup(
         "SELECT granted_amount, remaining_amount FROM acct_token_bank_lot
          WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
     )
-    .bind(tenant)
+    .bind(tenant.parse::<i64>().expect("numeric tenant"))
     .fetch_one(&pool)
     .await
     .expect("team credit lot after refund cap");
@@ -717,7 +717,7 @@ async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup(
         "SELECT granted_amount, remaining_amount FROM acct_token_bank_lot
          WHERE tenant_id = $1 AND source_type = 'paid_token_bank_topup'",
     )
-    .bind(tenant)
+    .bind(tenant.parse::<i64>().expect("numeric tenant"))
     .fetch_one(&pool)
     .await
     .expect("paid topup lot after refund cap");
@@ -730,7 +730,7 @@ async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup(
         "SELECT CAST(available_amount AS BIGINT) FROM acct_account
          WHERE tenant_id = $1 AND organization_id = $2 AND asset_code = 'token_bank'",
     )
-    .bind(tenant)
+    .bind(tenant.parse::<i64>().expect("numeric tenant"))
     .bind(organization.parse::<i64>().expect("numeric organization"))
     .fetch_one(&pool)
     .await
@@ -740,7 +740,7 @@ async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup(
         "SELECT COUNT(*) FROM acct_ledger_entry
          WHERE tenant_id = $1 AND business_type = 'token_bank_cap_forfeit'",
     )
-    .bind(tenant)
+    .bind(tenant.parse::<i64>().expect("numeric tenant"))
     .fetch_one(&pool)
     .await
     .expect("count refund forfeit ledger entries");
@@ -755,7 +755,7 @@ async fn team_subscription_refund_caps_unspent_team_credits_and_preserves_topup(
         "SELECT COUNT(*) FROM acct_ledger_entry
          WHERE tenant_id = $1 AND business_type = 'token_bank_cap_forfeit'",
     )
-    .bind(tenant)
+    .bind(tenant.parse::<i64>().expect("numeric tenant"))
     .fetch_one(&pool)
     .await
     .expect("count refund forfeit ledger entries after replay");
