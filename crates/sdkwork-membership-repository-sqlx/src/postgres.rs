@@ -10573,16 +10573,29 @@ fn bulk_release_fingerprint(
     subscription_id: &str,
     requested: &[String],
 ) -> String {
-    sdkwork_utils_rust::sha256_hash(
-        format!(
-            "{}\n{}\n{}\n{}",
-            scope.tenant_id.trim(),
-            scope.organization_id.trim(),
-            subscription_id,
-            requested.join("\n")
-        )
-        .as_bytes(),
-    )
+    // Length-prefix every variable-width field (including the item count) so
+    // arbitrary identifiers can never shift a boundary and produce the same
+    // canonical request digest as a different payload.
+    let mut payload = String::new();
+    for field in [
+        scope.tenant_id.trim(),
+        scope.organization_id.trim(),
+        subscription_id,
+    ] {
+        payload.push_str(&field.len().to_string());
+        payload.push(':');
+        payload.push_str(field);
+        payload.push('|');
+    }
+    payload.push_str(&requested.len().to_string());
+    payload.push('|');
+    for user_id in requested {
+        payload.push_str(&user_id.len().to_string());
+        payload.push(':');
+        payload.push_str(user_id);
+        payload.push('|');
+    }
+    sdkwork_utils_rust::sha256_hash(payload.as_bytes())
 }
 
 /// Release many seats in one batch with per-item outcomes.
@@ -10620,6 +10633,15 @@ async fn bulk_release_team_seats(
         if user_id.is_empty() {
             return Err(CommerceServiceError::validation(
                 "invalid_bulk_release: every user id must be non-empty",
+            ));
+        }
+        if user_id.chars().count() > 256
+            || user_id
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return Err(CommerceServiceError::validation(
+                "invalid_bulk_release: every user id must be a bounded identifier without whitespace or control characters",
             ));
         }
         if seen.insert(user_id.clone()) {
@@ -14518,6 +14540,26 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs() as i64)
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn bulk_release_fingerprint_is_length_prefixed_and_unambiguous() {
+        let scope = AppMembershipTeamScope {
+            tenant_id: "100001".to_owned(),
+            organization_id: "999999901".to_owned(),
+            user_id: "1".to_owned(),
+        };
+        let left = vec!["a\nb".to_owned(), "c".to_owned()];
+        let right = vec!["a".to_owned(), "b\nc".to_owned()];
+        assert_ne!(
+            bulk_release_fingerprint(&scope, "sub", &left),
+            bulk_release_fingerprint(&scope, "sub", &right),
+            "newline-delimited payloads must not collide after length-prefixing"
+        );
+        assert_eq!(
+            bulk_release_fingerprint(&scope, "sub", &left),
+            bulk_release_fingerprint(&scope, "sub", &left.clone())
+        );
     }
 
     #[test]

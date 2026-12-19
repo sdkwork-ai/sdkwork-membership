@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
     resolve: {
       // React must resolve to one instance: a second copy makes every hook in it read a null dispatcher.
       dedupe: ['react', 'react-dom'],
+      // Linked/shared package trees can carry stale emitted `.js` beside their
+      // authored `.ts`; keep the production build on the same TypeScript source
+      // as the workspace tests (Vite otherwise resolves `.js` first).
+      extensions: ['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.json'],
       alias: {
       },
     },

@@ -2604,6 +2604,19 @@ async fn bulk_release_idempotency_binds_payload_and_serializes_concurrent_replay
     .expect("seat 3 must not be released by the conflicting request");
     assert_eq!(1, still_occupied);
 
+    let invalid = BulkReleaseTeamSeatsCommand {
+        scope: scope(),
+        user_ids: vec!["3\n4".to_owned()],
+        request_id: Some("bulk-idem-newline".to_owned()),
+        requested_at: AT.to_owned(),
+    };
+    let invalid_error = store
+        .bulk_release_team_seats(invalid)
+        .await
+        .expect_err("ids with control/whitespace characters must be rejected");
+    assert_eq!(invalid_error.kind(), &CommerceServiceErrorKind::Validation);
+    assert!(invalid_error.message().contains("invalid_bulk_release"));
+
     // Two concurrent callers with the same key and payload serialize on the
     // batch tuple lock: one batch id, one set of audits, no duplicate rows.
     let concurrent = BulkReleaseTeamSeatsCommand {

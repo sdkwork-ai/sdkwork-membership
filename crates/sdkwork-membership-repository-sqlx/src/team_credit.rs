@@ -774,19 +774,100 @@ pub(crate) async fn enqueue_team_credit_cap_in_tx(
     Ok(Some(cap_id))
 }
 
-/// Enqueues durable source-scoped caps for every posted team-Credit cycle of a
-/// subscription whose purchase was refunded and cancelled.
+fn team_credit_subscription_lock_key(tenant_id: &str, subscription_id: &str) -> i64 {
+    crate::shared::stable_membership_i64_id(&format!(
+        "membership-team-credit:{tenant_id}:{subscription_id}"
+    ))
+}
+
+/// Serializes team-credit grants with refunds for one subscription. Both the
+/// posting worker (across account grant + posting mark) and the refund flow
+/// (across void + cap enqueue) hold this transaction-scoped advisory lock.
+pub(crate) async fn lock_team_credit_subscription(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    subscription_id: &str,
+) -> AppMembershipResult<()> {
+    let lock_key = team_credit_subscription_lock_key(tenant_id, subscription_id);
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(lock_key)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to lock team credit subscription", error))?;
+    Ok(())
+}
+
+async fn insert_refund_cap_posting(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    subscription_id: &str,
+    organization_id: &str,
+    account_organization_id: i64,
+    cycle_id: &str,
+    cycle_key: &str,
+    target_remaining_amount: i64,
+    refund_receipt_id: &str,
+    now: &str,
+) -> AppMembershipResult<u64> {
+    let cap_id = format!("team-credit-refund-cap:{refund_receipt_id}:{cycle_id}");
+    let source_id = team_credit_source_id(subscription_id, cycle_key);
+    let inserted = sqlx::query(
+        r#"
+        INSERT INTO membership_team_credit_cap_posting
+            (id, tenant_id, organization_id, account_organization_id, subscription_id,
+             cycle_id, cycle_key, source_type, source_id, shrink_id, refund_receipt_id,
+             target_remaining_amount, status, attempts, next_attempt_at,
+             created_at, updated_at)
+        VALUES
+            ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), $4, $5, $6, $7, $8, $9, NULL, $10,
+             $11, 'pending', 0, CAST($12 AS TIMESTAMPTZ),
+             CAST($12 AS TIMESTAMPTZ), CAST($12 AS TIMESTAMPTZ))
+        ON CONFLICT DO NOTHING
+        "#,
+    )
+    .bind(&cap_id)
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(account_organization_id)
+    .bind(subscription_id)
+    .bind(cycle_id)
+    .bind(cycle_key)
+    .bind(MEMBERSHIP_TEAM_CREDIT_SOURCE_TYPE)
+    .bind(&source_id)
+    .bind(refund_receipt_id)
+    .bind(target_remaining_amount)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| credit_error("failed to enqueue refunded team credit cap", error))?;
+    Ok(inserted.rows_affected())
+}
+
+/// Voids and caps the team Credits attributable to a compensated team order.
 ///
-/// The account cap is source-scoped to `team_seat_credit` cycle sources, so
-/// only unreserved remaining seat Credits are forfeited: already-used Credits
-/// and paid top-ups (other source types) stay untouched. Pending/failed posting
-/// obligations are voided, and the schedule/cycles are closed or cancelled so
-/// no later worker cycle can issue more Credits for the refunded term. The
-/// refund receipt id makes repeated calls idempotent.
-pub(crate) async fn enqueue_team_credit_refund_cap_in_tx(
+/// * `purchase`: every posted cycle of the subscription is capped to zero and
+///   pending/failed obligations are voided; the schedule is closed.
+/// * `renew`/`upgrade`: only cycles whose period is the refunded period are
+///   cancelled and capped to zero; the restored previous term's cycles stay
+///   intact.
+/// * `add_seats`: only expansion postings for the refunded order are voided.
+///   The affected cycle's absolute cap target is recomputed from the Credits
+///   that remain posted (base purchase credits plus other expansion orders),
+///   so base purchase Credits stay spendable and only unspent removed-seat
+///   expansion Credits are removed.
+///
+/// Runs under the same per-subscription advisory lock the grant worker holds,
+/// so an in-flight grant cannot land after the refund commits. Paid top-ups
+/// are a different source type and already-used Credits are never clawed:
+/// account caps only reduce unreserved remaining amounts. Returns the number
+/// of durable cap obligations enqueued.
+pub(crate) async fn apply_team_credit_refund_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
     subscription_id: &str,
+    action: &str,
+    order_id: &str,
+    period_id: Option<&str>,
     refund_receipt_id: &str,
     refunded_at: &str,
 ) -> AppMembershipResult<u64> {
@@ -811,94 +892,326 @@ pub(crate) async fn enqueue_team_credit_refund_cap_in_tx(
     let Some(account_organization_id) = org_scope(&organization_id) else {
         return Ok(0);
     };
+
+    lock_team_credit_subscription(tx, &tenant_text, subscription_id).await?;
+    let normalized_action = action.trim().to_ascii_lowercase();
+
+    if normalized_action == "add_seats" {
+        let order_id = order_id.trim();
+        if order_id.is_empty() {
+            return Ok(0);
+        }
+        let cycles = sqlx::query(
+            r#"
+            SELECT DISTINCT cycle_id, cycle_key
+            FROM membership_team_credit_posting
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND kind = 'expansion'
+              AND source_order_id = $3
+            ORDER BY cycle_id, cycle_key
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(order_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to load refunded seat expansion credit cycles", error))?;
+        if cycles.is_empty() {
+            return Ok(0);
+        }
+        sqlx::query(
+            r#"
+            UPDATE membership_team_credit_posting
+            SET status = 'voided',
+                last_error = 'membership_purchase_refunded',
+                updated_at = CAST($4 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND kind = 'expansion'
+              AND source_order_id = $3
+              AND status IN ('pending', 'failed', 'posted')
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(order_id)
+        .bind(refunded_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to void refunded seat expansion credits", error))?;
+        let allowed_rows = sqlx::query(
+            r#"
+            SELECT cycle_id, CAST(COALESCE(SUM(amount), 0) AS BIGINT) AS allowed_amount
+            FROM membership_team_credit_posting
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND status = 'posted'
+            GROUP BY cycle_id
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to compute allowed refunded cycle credits", error))?;
+        let mut inserted_caps = 0i64;
+        for cycle in &cycles {
+            let cycle_id = text(cycle, "cycle_id");
+            let cycle_key = text(cycle, "cycle_key");
+            let allowed_amount = allowed_rows
+                .iter()
+                .find(|row| text(row, "cycle_id") == cycle_id)
+                .map(|row| integer(row, "allowed_amount"))
+                .unwrap_or(0);
+            inserted_caps += insert_refund_cap_posting(
+                tx,
+                &tenant_text,
+                subscription_id,
+                &organization_id,
+                account_organization_id,
+                &cycle_id,
+                &cycle_key,
+                allowed_amount,
+                refund_receipt_id,
+                refunded_at,
+            )
+            .await? as i64;
+        }
+        return Ok(inserted_caps as u64);
+    }
+
+    let cycles = if normalized_action == "purchase" {
+        sqlx::query(
+            r#"
+            SELECT DISTINCT c.id AS cycle_id, c.cycle_key
+            FROM membership_team_credit_cycle c
+            WHERE c.tenant_id = CAST($1 AS TEXT)
+              AND c.subscription_id = $2
+              AND EXISTS (
+                  SELECT 1
+                  FROM membership_team_credit_posting p
+                  WHERE p.tenant_id = c.tenant_id
+                    AND p.subscription_id = c.subscription_id
+                    AND p.cycle_id = c.id
+              )
+            ORDER BY c.cycle_key, c.id
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to load purchase refund credit cycles", error))?
+    } else if matches!(normalized_action.as_str(), "renew" | "upgrade") {
+        let Some(period_id) = period_id.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(0);
+        };
+        sqlx::query(
+            r#"
+            SELECT DISTINCT c.id AS cycle_id, c.cycle_key
+            FROM membership_team_credit_cycle c
+            WHERE c.tenant_id = CAST($1 AS TEXT)
+              AND c.subscription_id = $2
+              AND c.period_id = $3
+              AND EXISTS (
+                  SELECT 1
+                  FROM membership_team_credit_posting p
+                  WHERE p.tenant_id = c.tenant_id
+                    AND p.subscription_id = c.subscription_id
+                    AND p.cycle_id = c.id
+              )
+            ORDER BY c.cycle_key, c.id
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(period_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to load renewal refund credit cycles", error))?
+    } else {
+        return Ok(0);
+    };
+
+    if normalized_action == "purchase" {
+        sqlx::query(
+            r#"
+            UPDATE membership_team_credit_schedule
+            SET status = 'closed', updated_at = CAST($3 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND status <> 'closed'
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(refunded_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to close refunded team credit schedule", error))?;
+        sqlx::query(
+            r#"
+            UPDATE membership_team_credit_cycle
+            SET status = 'cancelled', updated_at = CAST($3 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND status <> 'cancelled'
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(refunded_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to cancel refunded team credit cycles", error))?;
+    } else {
+        let Some(period_id) = period_id.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(0);
+        };
+        sqlx::query(
+            r#"
+            UPDATE membership_team_credit_cycle
+            SET status = 'cancelled', updated_at = CAST($4 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+              AND period_id = $3
+              AND status <> 'cancelled'
+            "#,
+        )
+        .bind(&tenant_text)
+        .bind(subscription_id)
+        .bind(period_id)
+        .bind(refunded_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| credit_error("failed to cancel refunded renewal credit cycles", error))?;
+    }
+    if cycles.is_empty() {
+        return Ok(0);
+    }
+    let cycle_ids: Vec<String> = cycles.iter().map(|row| text(row, "cycle_id")).collect();
     sqlx::query(
         r#"
         UPDATE membership_team_credit_posting
         SET status = 'voided',
             last_error = 'membership_purchase_refunded',
-            updated_at = CAST($3 AS TIMESTAMPTZ)
+            updated_at = CAST($4 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($1 AS TEXT)
           AND subscription_id = $2
-          AND status IN ('pending', 'failed')
+          AND cycle_id = ANY(CAST($3 AS TEXT[]))
+          AND status IN ('pending', 'failed', 'posted')
         "#,
     )
     .bind(&tenant_text)
     .bind(subscription_id)
+    .bind(&cycle_ids)
     .bind(refunded_at)
     .execute(&mut **tx)
     .await
     .map_err(|error| credit_error("failed to void refunded team credit postings", error))?;
-    sqlx::query(
+    let mut inserted_caps = 0i64;
+    for cycle in &cycles {
+        let cycle_id = text(cycle, "cycle_id");
+        let cycle_key = text(cycle, "cycle_key");
+        inserted_caps += insert_refund_cap_posting(
+            tx,
+            &tenant_text,
+            subscription_id,
+            &organization_id,
+            account_organization_id,
+            &cycle_id,
+            &cycle_key,
+            0,
+            refund_receipt_id,
+            refunded_at,
+        )
+        .await? as i64;
+    }
+    Ok(inserted_caps as u64)
+}
+
+/// Defensive compensation for a grant that reached account after its posting
+/// was voided by a refund. It recomputes the affected cycle's absolute allowed
+/// cap from the postings that remain posted (0 for purchase/renewal/upgrade,
+/// base plus other expansions for a partial add_seats refund) and enqueues a
+/// fresh cap obligation keyed by the posting id. Account caps never claw used
+/// Credits or paid top-ups (different source type).
+pub(crate) async fn enqueue_team_credit_late_grant_cap(
+    pool: &PgPool,
+    tenant_id: &str,
+    subscription_id: &str,
+    posting_id: &str,
+    now: &str,
+) -> AppMembershipResult<()> {
+    let row = sqlx::query(
         r#"
-        UPDATE membership_team_credit_schedule
-        SET status = 'closed', updated_at = CAST($3 AS TIMESTAMPTZ)
-        WHERE tenant_id = CAST($1 AS TEXT)
-          AND subscription_id = $2
-          AND status <> 'closed'
+        SELECT organization_id, account_organization_id, cycle_id, cycle_key
+        FROM membership_team_credit_posting
+        WHERE tenant_id = CAST($1 AS TEXT) AND id = $2
+        LIMIT 1
         "#,
     )
-    .bind(&tenant_text)
-    .bind(subscription_id)
-    .bind(refunded_at)
-    .execute(&mut **tx)
+    .bind(tenant_id)
+    .bind(posting_id)
+    .fetch_optional(pool)
     .await
-    .map_err(|error| credit_error("failed to close refunded team credit schedule", error))?;
-    sqlx::query(
+    .map_err(|error| credit_error("failed to load late team credit grant posting", error))?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let organization_id = text(&row, "organization_id");
+    let account_organization_id = integer(&row, "account_organization_id");
+    let cycle_id = text(&row, "cycle_id");
+    let cycle_key = text(&row, "cycle_key");
+    let allowed_amount: i64 = sqlx::query_scalar(
         r#"
-        UPDATE membership_team_credit_cycle
-        SET status = 'cancelled', updated_at = CAST($3 AS TIMESTAMPTZ)
+        SELECT CAST(COALESCE(SUM(amount), 0) AS BIGINT)
+        FROM membership_team_credit_posting
         WHERE tenant_id = CAST($1 AS TEXT)
           AND subscription_id = $2
-          AND status <> 'cancelled'
+          AND cycle_id = $3
+          AND status = 'posted'
         "#,
     )
-    .bind(&tenant_text)
+    .bind(tenant_id)
     .bind(subscription_id)
-    .bind(refunded_at)
-    .execute(&mut **tx)
+    .bind(&cycle_id)
+    .fetch_one(pool)
     .await
-    .map_err(|error| credit_error("failed to cancel refunded team credit cycles", error))?;
-    let inserted = sqlx::query(
+    .map_err(|error| credit_error("failed to compute late team credit grant cap", error))?;
+    let cap_id = format!("team-credit-late-grant-cap:{posting_id}");
+    let source_id = team_credit_source_id(subscription_id, &cycle_key);
+    sqlx::query(
         r#"
         INSERT INTO membership_team_credit_cap_posting
             (id, tenant_id, organization_id, account_organization_id, subscription_id,
              cycle_id, cycle_key, source_type, source_id, shrink_id, refund_receipt_id,
              target_remaining_amount, status, attempts, next_attempt_at,
              created_at, updated_at)
-        SELECT
-            'team-credit-refund-cap:' || $4 || ':' || cycle.id,
-            cycle.tenant_id, cycle.organization_id, $5, cycle.subscription_id,
-            cycle.id, cycle.cycle_key, $6,
-            cycle.subscription_id || ':' || cycle.cycle_key, NULL, $4,
-            0, 'pending', 0, CAST($7 AS TIMESTAMPTZ),
-            CAST($7 AS TIMESTAMPTZ), CAST($7 AS TIMESTAMPTZ)
-        FROM membership_team_credit_cycle cycle
-        WHERE cycle.tenant_id = CAST($1 AS TEXT)
-          AND cycle.subscription_id = $2
-          AND EXISTS (
-              SELECT 1
-              FROM membership_team_credit_posting posting
-              WHERE posting.tenant_id = cycle.tenant_id
-                AND posting.subscription_id = cycle.subscription_id
-                AND posting.cycle_id = cycle.id
-                AND posting.status = 'posted'
-          )
-        ON CONFLICT (tenant_id, refund_receipt_id, cycle_key)
-            WHERE refund_receipt_id IS NOT NULL
-            DO NOTHING
+        VALUES
+            ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), $4, $5, $6, $7, $8, $9, NULL, NULL,
+             $10, 'pending', 0, CAST($11 AS TIMESTAMPTZ),
+             CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
+        ON CONFLICT DO NOTHING
         "#,
     )
-    .bind(&tenant_text)
-    .bind(subscription_id)
-    .bind(refunded_at)
-    .bind(refund_receipt_id)
+    .bind(&cap_id)
+    .bind(tenant_id)
+    .bind(&organization_id)
     .bind(account_organization_id)
+    .bind(subscription_id)
+    .bind(&cycle_id)
+    .bind(&cycle_key)
     .bind(MEMBERSHIP_TEAM_CREDIT_SOURCE_TYPE)
-    .bind(refunded_at)
-    .execute(&mut **tx)
+    .bind(&source_id)
+    .bind(allowed_amount)
+    .bind(now)
+    .execute(pool)
     .await
-    .map_err(|error| credit_error("failed to enqueue refunded team credit cap", error))?;
-    Ok(inserted.rows_affected())
+    .map_err(|error| credit_error("failed to enqueue late team credit grant cap", error))?;
+    Ok(())
 }
 
 /// Worker pre-step: materializes the current cycle and monthly-base obligation
@@ -1107,11 +1420,11 @@ fn expire_hash(command: &ExpireTokenBankLotsCommand) -> CommerceRequestHash {
 }
 
 async fn mark_team_credit_posted(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     work: &TeamCreditPostingWork,
     outcome: &GrantTokenBankLotOutcome,
     now: &str,
-) -> AppMembershipResult<()> {
+) -> AppMembershipResult<bool> {
     let receipt = &outcome.receipt;
     let receipt_json = serde_json::json!({
         "replayed": outcome.replayed,
@@ -1127,7 +1440,7 @@ async fn mark_team_credit_posted(
         "remainingAfter": receipt.remaining_after,
         "reservedAfter": receipt.reserved_after,
     });
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
         UPDATE membership_team_credit_posting
         SET status = 'posted',
@@ -1159,25 +1472,25 @@ async fn mark_team_credit_posted(
     .bind(&receipt.ledger_entry_uuid)
     .bind(receipt_json.to_string())
     .bind(now)
-    .execute(pool)
+    .execute(&mut **tx)
     .await
     .map_err(|error| credit_error("failed to persist team credit posting receipt", error))?;
-    Ok(())
+    Ok(updated.rows_affected() == 1)
 }
 
 async fn mark_team_credit_failed(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     work: &TeamCreditPostingWork,
     error: &CommerceServiceError,
     now: &str,
-) -> AppMembershipResult<()> {
+) -> AppMembershipResult<bool> {
     let backoff = 30i64.saturating_mul(1i64 << work.attempts.clamp(0, 7));
     let now_at = parse_team_term_timestamp(now)
         .ok_or_else(|| CommerceServiceError::validation("team credit retry time is invalid"))?;
     let next_attempt = (now_at + Duration::seconds(backoff.min(3600)))
         .to_rfc3339_opts(SecondsFormat::Micros, true);
     let message: String = error.message().chars().take(1000).collect();
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
         UPDATE membership_team_credit_posting
         SET status = 'failed',
@@ -1194,10 +1507,10 @@ async fn mark_team_credit_failed(
     .bind(message)
     .bind(next_attempt)
     .bind(now)
-    .execute(pool)
+    .execute(&mut **tx)
     .await
     .map_err(|error| credit_error("failed to persist team credit posting failure", error))?;
-    Ok(())
+    Ok(updated.rows_affected() == 1)
 }
 
 async fn expire_due_team_credit_lots(
@@ -1484,6 +1797,19 @@ async fn process_due_team_credit_caps(
                     }
                     mark_team_credit_cap_outcome(pool, &item, Some(&result), false, now).await?;
                 }
+                Err(error)
+                    if (item.id.starts_with("team-credit-refund-cap:")
+                        || item.id.starts_with("team-credit-late-grant-cap:"))
+                        && error
+                            .message()
+                            .contains("cap-eligible token bank lot source was not found") =>
+                {
+                    // A refund can enqueue a cap for a cycle whose only
+                    // obligation was voided before it was ever granted. There
+                    // is nothing to cap yet; any late grant is compensated by
+                    // enqueue_team_credit_late_grant_cap.
+                    mark_team_credit_cap_outcome(pool, &item, None, true, now).await?;
+                }
                 Err(error) => {
                     outcome.credit_caps_failed += 1;
                     mark_team_credit_cap_failed(pool, &item, &error, now).await?;
@@ -1518,17 +1844,62 @@ pub async fn process_due_team_credit_postings(
             outcome.postings_claimed += 1;
             let command = grant_command(&item)?;
             let hash = grant_hash(&command);
+            let mut tx = pool.begin().await.map_err(|error| {
+                credit_error("failed to begin team credit grant fence", error)
+            })?;
+            // Hold the same per-subscription lock as the refund flow while the
+            // account grant is in flight and its posting is marked. A refund
+            // therefore either observes a posted obligation and caps it, or
+            // voids the row first and the worker skips the grant.
+            lock_team_credit_subscription(&mut tx, &item.tenant_id, &item.subscription_id).await?;
+            let current_status: Option<String> = sqlx::query_scalar(
+                r#"
+                SELECT status
+                FROM membership_team_credit_posting
+                WHERE tenant_id = CAST($1 AS TEXT) AND id = $2
+                FOR UPDATE
+                "#,
+            )
+            .bind(&item.tenant_id)
+            .bind(&item.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| {
+                credit_error("failed to re-read team credit posting under lock", error)
+            })?;
+            if !matches!(current_status.as_deref(), Some("pending") | Some("failed")) {
+                tx.rollback().await.map_err(|error| {
+                    credit_error("failed to rollback skipped team credit posting", error)
+                })?;
+                continue;
+            }
             match account_port.grant_token_bank_lot(command, hash).await {
                 Ok(receipt) => {
                     outcome.postings_posted += 1;
                     if receipt.replayed {
                         outcome.postings_replayed += 1;
                     }
-                    mark_team_credit_posted(pool, &item, &receipt, now).await?;
+                    let marked = mark_team_credit_posted(&mut tx, &item, &receipt, now).await?;
+                    tx.commit().await.map_err(|error| {
+                        credit_error("failed to commit team credit grant", error)
+                    })?;
+                    if !marked {
+                        enqueue_team_credit_late_grant_cap(
+                            pool,
+                            &item.tenant_id,
+                            &item.subscription_id,
+                            &item.id,
+                            now,
+                        )
+                        .await?;
+                    }
                 }
                 Err(error) => {
                     outcome.postings_failed += 1;
-                    mark_team_credit_failed(pool, &item, &error, now).await?;
+                    mark_team_credit_failed(&mut tx, &item, &error, now).await?;
+                    tx.commit().await.map_err(|error| {
+                        credit_error("failed to commit team credit grant failure", error)
+                    })?;
                 }
             }
         }

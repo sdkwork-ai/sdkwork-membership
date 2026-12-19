@@ -416,7 +416,8 @@ async fn apply_iam_directory_schema(pool: &PgPool) {
             effective_from TEXT, effective_to TEXT
         );
         CREATE TABLE iam_role (
-            id TEXT PRIMARY KEY, tenant_id TEXT, organization_id TEXT, code TEXT, status TEXT
+            id TEXT PRIMARY KEY, tenant_id TEXT, organization_id TEXT, code TEXT, status TEXT,
+            role_class TEXT, standard INTEGER
         );
         CREATE TABLE iam_permission (id TEXT PRIMARY KEY, code TEXT, status TEXT);
         CREATE TABLE iam_role_permission (
@@ -527,11 +528,16 @@ async fn apply_iam_directory_schema(pool: &PgPool) {
             ('identity-7', '100001', '7', 'oneid', 'one-7', '2026-01-01T00:00:00Z'),
             ('identity-8', '100001', '8', 'oneid', 'one-8', '2026-01-01T00:00:00Z'),
             ('identity-9', '100001', '9', 'oneid', 'one-9', '2026-01-01T00:00:00Z');
-        INSERT INTO iam_role (id, tenant_id, organization_id, code, status) VALUES
-            ('role-restricted', '100001', '0', 'custom_team_seat_restricted', 'active'),
-            ('role-export', '100001', '0', 'custom_team_seat_export_only', 'active'),
-            ('role-basic', '100001', '0', 'custom_membership_reader_with_app_orders', 'active'),
-            ('role-full', '100001', '0', 'org_team_seat_admin', 'active');
+        INSERT INTO iam_role
+            (id, tenant_id, organization_id, code, status, role_class, standard) VALUES
+            ('role-restricted', '100001', '999999901', 'custom_team_seat_restricted', 'active',
+             'tenant_custom', 0),
+            ('role-export', '100001', '999999901', 'custom_team_seat_export_only', 'active',
+             'tenant_custom', 0),
+            ('role-basic', '100001', '999999901', 'custom_membership_reader_with_app_orders',
+             'active', 'tenant_custom', 0),
+            ('role-full', '100001', '0', 'org_team_seat_admin', 'active',
+             'domain_standard', 1);
         INSERT INTO iam_permission (id, code, status) VALUES
             ('perm-seat-read', 'commerce.memberships.seats.read', 'active'),
             ('perm-seat-manage', 'commerce.memberships.seats.manage', 'active'),

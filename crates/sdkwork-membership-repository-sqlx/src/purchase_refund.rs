@@ -209,6 +209,42 @@ pub(crate) async fn compensate_paid_purchase(
         crate::postgres::store_error("failed to begin membership refund compensation", error)
     })?;
     lock_subject(&mut tx, command.subject).await?;
+    // One full refund per order. The refund_id is only the caller's transport
+    // identity: a retry under a new refund_id must not subtract the order's
+    // effects a second time. The subject lock serializes this lookup/insert.
+    if let Some((existing_id, existing_refund_id, existing_amount, existing_currency, status)) =
+        load_refund_receipt_by_order(
+            &mut tx,
+            command.subject.tenant_id,
+            command.subject.organization_id,
+            command.subject.user_id,
+            command.order_id.trim(),
+        )
+        .await?
+    {
+        if existing_refund_id != command.refund_id.trim() {
+            if status == "compensated"
+                && existing_amount == command.amount
+                && existing_currency == normalized_currency(&command.currency_code)
+            {
+                tx.commit().await.map_err(|error| {
+                    crate::postgres::store_error(
+                        "failed to commit membership order refund replay",
+                        error,
+                    )
+                })?;
+                return Ok(CompensateMembershipPurchaseOutcome {
+                    accepted: true,
+                    replayed: true,
+                    fulfillment_status: "compensated".to_owned(),
+                    compensation_id: existing_id,
+                });
+            }
+            return Err(CommerceServiceError::conflict(
+                "membership refund for this order was already claimed with different facts",
+            ));
+        }
+    }
     let receipt_id = claim_refund_receipt(&mut tx, &command, &fingerprint).await?;
     let replay = load_refund_receipt(&mut tx, &receipt_id).await?;
     if replay {
@@ -280,17 +316,18 @@ pub(crate) async fn compensate_paid_purchase(
             )))
         }
     }
-    if snapshot.action == "purchase" {
-        if let Some(subscription_id) = snapshot.subscription_id.as_deref() {
-            crate::team_credit::enqueue_team_credit_refund_cap_in_tx(
-                &mut tx,
-                command.subject.tenant_id,
-                subscription_id,
-                &receipt_id,
-                &current_timestamp_string(),
-            )
-            .await?;
-        }
+    if let Some(subscription_id) = snapshot.subscription_id.as_deref() {
+        crate::team_credit::apply_team_credit_refund_in_tx(
+            &mut tx,
+            command.subject.tenant_id,
+            subscription_id,
+            &snapshot.action,
+            &snapshot.order_id,
+            snapshot.period_id.as_deref(),
+            &receipt_id,
+            &current_timestamp_string(),
+        )
+        .await?;
     }
     sqlx::query(
         r#"
@@ -501,6 +538,46 @@ async fn load_refund_receipt(
     .await
     .map_err(|error| {
         crate::postgres::store_error("failed to inspect membership refund receipt", error)
+    })
+}
+
+/// Loads the durable refund receipt already owned by an order, if any. A full
+/// refund cannot be applied twice just because the caller chose a new
+/// `refundId`; the order is the business identity.
+async fn load_refund_receipt_by_order(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: i64,
+    organization_id: i64,
+    owner_user_id: i64,
+    order_id: &str,
+) -> AppMembershipResult<Option<(String, String, i64, String, String)>> {
+    let tenant_text = tenant_id.to_string();
+    let organization_text = organization_id.to_string();
+    let owner_user_text = owner_user_id.to_string();
+    sqlx::query_as::<_, (String, String, i64, String, String)>(
+        r#"
+        SELECT receipt.id, receipt.refund_id, CAST(receipt.amount AS BIGINT),
+               receipt.currency_code, receipt.status
+        FROM membership_purchase_refund_receipt receipt
+        JOIN membership_purchase_fulfillment fulfillment
+          ON fulfillment.tenant_id = receipt.tenant_id
+         AND fulfillment.order_id = receipt.order_id
+        WHERE receipt.tenant_id = CAST($1 AS TEXT)
+          AND receipt.order_id = CAST($2 AS TEXT)
+          AND receipt.organization_id = CAST($3 AS TEXT)
+          AND fulfillment.owner_user_id = CAST($4 AS TEXT)
+        ORDER BY receipt.created_at ASC, receipt.id ASC
+        LIMIT 1
+        "#,
+    )
+    .bind(&tenant_text)
+    .bind(order_id)
+    .bind(&organization_text)
+    .bind(&owner_user_text)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        crate::postgres::store_error("failed to inspect membership refund receipt by order", error)
     })
 }
 
