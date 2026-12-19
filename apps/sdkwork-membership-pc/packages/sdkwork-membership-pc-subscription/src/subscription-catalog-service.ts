@@ -230,33 +230,32 @@ export function createSdkworkSubscriptionCatalogService(
       let action: "purchase" | "renew" | "upgrade" = "purchase";
 
       if (hasSdkworkMembershipSession()) {
-        try {
-          const [statusPayload, packagesPayload, plansPayload] = await Promise.all([
-            membershipAppService.memberships.current.status.retrieve(),
-            membershipAppService.memberships.packages.list(CATALOG_LIST_QUERY),
-            membershipAppService.memberships.plans.list(CATALOG_LIST_QUERY),
-          ]);
-          const status = unwrapSdkworkMembershipResponse<{ active?: boolean; planRank?: number | string } | null>(
-            statusPayload,
-          );
-          if (status?.active) {
-            const packages = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackage>(packagesPayload);
-            const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
-            const selected = packages.find((pkg) => toSdkworkMembershipNumber(pkg.id) === input.packageId);
-            if (!selected) {
-              // The purchase is outside the personal token-plan catalog (an
-              // angel investment package, for example). The current
-              // membership projection is compute-scoped, so renew/upgrade
-              // inference does not apply: place a fresh purchase instead.
-              action = "purchase";
-            } else {
-              const currentRank = toNullableSdkworkMembershipNumber(status.planRank) ?? 0;
-              const targetRank = resolvePlanRankFromPackage(selected, plans);
-              action = targetRank > currentRank ? "upgrade" : "renew";
-            }
+        // Renew/upgrade inference is a purchase-command prerequisite. A failed
+        // membership read must fail closed instead of silently degrading an
+        // existing member's renewal into a fresh purchase order.
+        const [statusPayload, packagesPayload, plansPayload] = await Promise.all([
+          membershipAppService.memberships.current.status.retrieve(),
+          membershipAppService.memberships.packages.list(CATALOG_LIST_QUERY),
+          membershipAppService.memberships.plans.list(CATALOG_LIST_QUERY),
+        ]);
+        const status = unwrapSdkworkMembershipResponse<{ active?: boolean; planRank?: number | string } | null>(
+          statusPayload,
+        );
+        if (status?.active) {
+          const packages = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPackage>(packagesPayload);
+          const plans = unwrapSdkworkMembershipPageItems<RemoteMembershipCatalogPlan>(plansPayload);
+          const selected = packages.find((pkg) => toSdkworkMembershipNumber(pkg.id) === input.packageId);
+          if (!selected) {
+            // The purchase is outside the personal token-plan catalog (an
+            // angel investment package, for example). The current
+            // membership projection is compute-scoped, so renew/upgrade
+            // inference does not apply: place a fresh purchase instead.
+            action = "purchase";
+          } else {
+            const currentRank = toNullableSdkworkMembershipNumber(status.planRank) ?? 0;
+            const targetRank = resolvePlanRankFromPackage(selected, plans);
+            action = targetRank > currentRank ? "upgrade" : "renew";
           }
-        } catch {
-          action = "purchase";
         }
       }
 
