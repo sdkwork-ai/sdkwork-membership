@@ -2,7 +2,7 @@ schema_version: 1
 kind: sdkwork.database.schema
 database_role: authoritative-server
 module_id: membership
-contract_version: 1.5.0
+contract_version: 1.6.0
 owner_team: sdkwork-membership
 compliance_level: L2
 engines:
@@ -88,5 +88,32 @@ tables:
     lifecycle_status: active
     owner: sdkwork-membership
   - name: membership_seat_source_claim
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_catalog_visibility
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_term
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_credit_schedule
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_credit_cycle
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_credit_posting
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_seat_shrink
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_credit_cap_posting
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_seat_shrink_period
+    lifecycle_status: active
+    owner: sdkwork-membership
+  - name: membership_team_seat_bulk_release
     lifecycle_status: active
     owner: sdkwork-membership

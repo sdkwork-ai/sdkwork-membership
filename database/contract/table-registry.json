@@ -163,6 +163,60 @@
       "owner": "sdkwork-membership",
       "compliance_level": "L2",
       "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_catalog_visibility",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_term",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_credit_schedule",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_credit_cycle",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_credit_posting",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_seat_shrink",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_credit_cap_posting",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_seat_shrink_period",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "membership_team_seat_bulk_release",
+      "owner": "sdkwork-membership",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
     }
   ]
 }

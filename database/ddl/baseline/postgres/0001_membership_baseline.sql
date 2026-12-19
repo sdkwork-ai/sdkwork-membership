@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS membership_plan (
     max_members     INTEGER NOT NULL DEFAULT 0,
     description     TEXT,
     sort_weight     INTEGER NOT NULL DEFAULT 0,
+    visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
     status          TEXT NOT NULL DEFAULT 'active',
     version         BIGINT NOT NULL DEFAULT 0,
     deleted_at      TIMESTAMPTZ,
@@ -316,6 +317,28 @@ CREATE TABLE IF NOT EXISTS membership_catalog_program (
     CONSTRAINT pk_membership_catalog_program PRIMARY KEY (id),
     CONSTRAINT uk_membership_catalog_program_audience UNIQUE (tenant_id, organization_id, audience),
     CONSTRAINT ck_membership_catalog_program_audience CHECK (audience IN ('angel', 'board'))
+);
+
+-- Tenant- and audience-scoped storefront catalog visibility. Missing rows fall
+-- back to visible so adding a new audience never hides an existing catalog.
+CREATE TABLE IF NOT EXISTS membership_catalog_visibility (
+    id              TEXT NOT NULL,
+    uuid            VARCHAR(64) NOT NULL,
+    tenant_id       TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    audience        TEXT NOT NULL,
+    visible         BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_membership_catalog_visibility PRIMARY KEY (id),
+    CONSTRAINT uk_membership_catalog_visibility_uuid UNIQUE (uuid),
+    CONSTRAINT uk_membership_catalog_visibility_scope
+        UNIQUE (tenant_id, organization_id, audience),
+    CONSTRAINT ck_membership_catalog_visibility_audience
+        CHECK (audience IN ('personal', 'team', 'angel', 'board')),
+    CONSTRAINT ck_membership_catalog_visibility_scope
+        CHECK (tenant_id <> '0' AND organization_id <> '')
 );
 
 CREATE TABLE IF NOT EXISTS membership_subscription (

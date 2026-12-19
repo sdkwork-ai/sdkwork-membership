@@ -100,22 +100,6 @@ async fn isolated_store() -> (PgPool, PostgresCommerceMembershipStore) {
             .await
             .expect("apply membership migration");
     }
-    // The repository's checked-in DDL baseline predates the storefront
-    // visibility columns/tables that the production queries already reference
-    // (a pre-existing schema-parity gap outside this list-order change). Add
-    // them to the isolated test schema so the real list queries can execute.
-    sqlx::raw_sql(
-        "ALTER TABLE membership_plan ADD COLUMN IF NOT EXISTS visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE; \
-         CREATE TABLE IF NOT EXISTS membership_catalog_visibility (\
-             tenant_id TEXT NOT NULL, \
-             organization_id TEXT NOT NULL DEFAULT '0', \
-             audience TEXT NOT NULL, \
-             visible BOOLEAN NOT NULL DEFAULT TRUE\
-         );",
-    )
-    .execute(&pool)
-    .await
-    .expect("add the current catalog visibility schema to the test schema");
     admin.close().await;
     let store = PostgresCommerceMembershipStore::new(pool.clone());
     (pool, store)

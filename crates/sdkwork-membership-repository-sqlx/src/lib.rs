@@ -1,5 +1,4 @@
 pub mod catalog;
-pub(crate) mod catalog_visibility;
 mod coupon_subscription_revoke;
 mod coupon_subscription_revoke_types;
 mod entity_id;

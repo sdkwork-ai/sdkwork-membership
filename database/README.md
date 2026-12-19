@@ -35,7 +35,8 @@ Membership must not store payment intent, payment attempt, cashier, provider, or
 
 ## Initialized Tables
 
-The current baseline and contract initialize 21 membership capability tables.
+The current baseline and contract initialize 36 membership capability tables.
+`database/contract/table-registry.json` is the complete machine-readable inventory.
 
 | Table | Owner | Purpose |
 | --- | --- | --- |
@@ -60,6 +61,7 @@ The current baseline and contract initialize 21 membership capability tables.
 | `membership_purchase_refund_receipt` | sdkwork-membership | Atomic paid-purchase refund/compensation receipt |
 | `membership_coupon_subscription_revocation` | sdkwork-membership | Idempotent coupon-granted subscription revocation receipt |
 | `membership_catalog_program` | sdkwork-membership | Tenant- and audience-scoped qualification program switch (angel / board; per-tier caps live on `membership_plan.max_members`) and enterprise WeChat contact |
+| `membership_catalog_visibility` | sdkwork-membership | Tenant- and audience-scoped storefront catalog visibility |
 
 The baseline does not create and seeds do not insert any of these external tables:
 
@@ -108,8 +110,8 @@ migrator and reviewed release workflow; application replicas never race schema o
 
 ## Contract Registry
 
-- `contract/schema.yaml` - 20 table contracts registered with profile, compliance level, and owner
-- `contract/table-registry.json` - machine-readable inventory of the 20 initialized tables
+- `contract/schema.yaml` - 36 table contracts registered with profile, compliance level, and owner
+- `contract/table-registry.json` - machine-readable inventory of the 36 initialized tables
 - `contract/prefix-registry.json` - `membership_` bounded-context prefix registration
 - `database.manifest.json` - database module manifest used by `sdkwork-database`
 
