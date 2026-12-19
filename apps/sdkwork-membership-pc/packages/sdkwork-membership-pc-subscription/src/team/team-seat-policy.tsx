@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Check, Layers, ShieldCheck } from "lucide-react";
+import { Check, ShieldCheck } from "lucide-react";
 import { Button, StatusNotice } from "@sdkwork/ui-pc-react";
 
 import { resolveTeamPlanErrorCopy } from "./team-plan-error-copy";
 import {
   normalizeSdkworkTeamError,
-  type SdkworkTeamSeatPolicy,
   type SdkworkTeamSubscriptionError,
   type SdkworkTeamSubscriptionOverview,
 } from "./team-subscription-port";
@@ -26,10 +25,10 @@ export interface SdkworkTeamSeatPolicyPanelProps {
 const POLICY_OPTIONS: ReadonlyArray<{
   descriptionFallback: string;
   descriptionKey: string;
-  icon: typeof Layers;
+  icon: typeof ShieldCheck;
   labelFallback: string;
   labelKey: string;
-  value: SdkworkTeamSeatPolicy;
+  value: "strict";
 }> = [
   {
     descriptionFallback: "超出已购坐席时阻止分配，并提示升级购买。",
@@ -38,14 +37,6 @@ const POLICY_OPTIONS: ReadonlyArray<{
     labelFallback: "严格容量",
     labelKey: "token_plan.team.policy_strict",
     value: "strict",
-  },
-  {
-    descriptionFallback: "允许分配超过已购坐席，后续统一对账补收。",
-    descriptionKey: "token_plan.team.policy_flex_hint",
-    icon: Layers,
-    labelFallback: "允许超员",
-    labelKey: "token_plan.team.policy_flex",
-    value: "flex_overflow",
   },
 ];
 
@@ -63,12 +54,12 @@ export function SdkworkTeamSeatPolicyPanel({
   const { port } = useSdkworkTeamSurfaceRuntime();
   const copy = useSdkworkTeamTranslate();
   const [autoAssignSeat, setAutoAssignSeat] = useState(overview.autoAssignSeat);
-  const [seatPolicy, setSeatPolicy] = useState<SdkworkTeamSeatPolicy>(overview.seatPolicy);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<SdkworkTeamSubscriptionError | null>(null);
   const [isAllocating, setIsAllocating] = useState(false);
 
-  const isDirty = autoAssignSeat !== overview.autoAssignSeat || seatPolicy !== overview.seatPolicy;
+  const isLegacyOverflow = overview.seatPolicy === "flex_overflow";
+  const isDirty = autoAssignSeat !== overview.autoAssignSeat || isLegacyOverflow;
   const errorCopy = saveError ? resolveTeamPlanErrorCopy(saveError.reason) : null;
 
   function handleSave(): void {
@@ -78,11 +69,10 @@ export function SdkworkTeamSeatPolicyPanel({
     setSaveError(null);
     setIsSaving(true);
 
-    void port.updateSeatPolicy({ autoAssignSeat, seatPolicy })
+    void port.updateSeatPolicy({ autoAssignSeat, seatPolicy: "strict" })
       .then((nextOverview) => {
         // Re-render from the returned overview instead of an optimistic patch.
         setAutoAssignSeat(nextOverview.autoAssignSeat);
-        setSeatPolicy(nextOverview.seatPolicy);
         onUpdated(nextOverview);
         onNotify(copy("token_plan.team.policy_saved", "坐席策略已更新。"), "success");
       })
@@ -199,10 +189,18 @@ export function SdkworkTeamSeatPolicyPanel({
         <legend className="text-sm font-medium text-slate-900 dark:text-white">
           {copy("token_plan.team.seat_policy", "超员策略")}
         </legend>
+        {isLegacyOverflow ? (
+          <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+            {copy(
+              "token_plan.team.policy_flex_legacy",
+              "旧版弹性超配策略为只读，保存坐席策略后将统一收敛为严格容量。",
+            )}
+          </p>
+        ) : null}
         <div className="mt-2 grid gap-3 sm:grid-cols-2" role="radiogroup">
           {POLICY_OPTIONS.map((option) => {
             const Icon = option.icon;
-            const isSelected = seatPolicy === option.value;
+            const isSelected = !isLegacyOverflow;
             return (
               <button
                 aria-checked={isSelected}
@@ -212,7 +210,7 @@ export function SdkworkTeamSeatPolicyPanel({
                     : "border-slate-200 bg-white hover:bg-slate-50 dark:border-white/10 dark:bg-zinc-950 dark:hover:bg-white/5"
                 }`}
                 key={option.value}
-                onClick={() => { setSeatPolicy(option.value) }}
+                onClick={() => undefined}
                 role="radio"
                 type="button"
               >

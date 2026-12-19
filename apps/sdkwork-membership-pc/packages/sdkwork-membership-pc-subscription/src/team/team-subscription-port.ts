@@ -26,7 +26,12 @@ import {
 
 export { SDKWORK_TEAM_PLATFORM_ORGANIZATION_ID } from "./team-roster-composition";
 
-/** Over-seat policy accepted by the membership seat policy endpoint. */
+/**
+ * Stored/read over-seat policy vocabulary.
+ *
+ * `flex_overflow` is legacy read-only data: the backend keeps parsing and
+ * displaying it, but a policy update may only enable `strict`.
+ */
 export type SdkworkTeamSeatPolicy = "strict" | "flex_overflow";
 
 /** IAM organization role vocabulary shared by the roster and own memberships. */
@@ -227,7 +232,8 @@ export interface SdkworkTeamCheckoutPayment {
 /** Seat policy patch accepted by the port. */
 export interface SdkworkTeamSeatPolicyInput {
   readonly autoAssignSeat: boolean;
-  readonly seatPolicy: SdkworkTeamSeatPolicy;
+  /** Only `strict` can be enabled; legacy `flex_overflow` is read-only. */
+  readonly seatPolicy: "strict";
 }
 
 /**

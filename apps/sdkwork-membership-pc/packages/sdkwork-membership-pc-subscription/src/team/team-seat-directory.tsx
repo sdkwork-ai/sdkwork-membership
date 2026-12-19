@@ -149,7 +149,9 @@ export function SdkworkTeamSeatDirectory({
     };
   }, [organizationId, page, port, reloadToken, searchQuery, seatAssignments]);
 
-  const isStrictAtCapacity = overview.seatsAvailable === 0 && overview.seatPolicy === "strict";
+  // Legacy `flex_overflow` rows are capped at seatsPurchased by the backend too,
+  // so the directory blocks at capacity for every stored policy value.
+  const isAtCapacity = overview.seatsAvailable === 0;
   const seatsFullCopy = formatSdkworkTeamCopy(
     copy(
       "token_plan.team.seat_capacity_exceeded",
@@ -290,7 +292,7 @@ export function SdkworkTeamSeatDirectory({
         </div>
       </div>
 
-      {isStrictAtCapacity ? (
+        {isAtCapacity ? (
         <div className="mt-4">
           <StatusNotice tone="warning">{seatsFullCopy}</StatusNotice>
         </div>
@@ -369,7 +371,7 @@ export function SdkworkTeamSeatDirectory({
                     ?? { key: "token_plan.team.role_member", fallback: "成员" };
                   const isAssigned = row.isAssigned;
                   const isPending = pendingUserId === row.userId;
-                  const assignDisabled = isPending || (!isAssigned && isStrictAtCapacity);
+          const assignDisabled = isPending || (!isAssigned && isAtCapacity);
 
                   return (
                     <tr
