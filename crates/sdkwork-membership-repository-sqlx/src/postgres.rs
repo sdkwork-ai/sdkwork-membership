@@ -4371,8 +4371,12 @@ async fn load_info(
     let points = load_points_balance(pool, subject).await?;
     match membership {
         Some(membership) => {
-            // 实时到期降级：行状态仍为 active 但已过到期时间 → 按 expired 呈现
-            let membership_status = if membership_expired(&membership.expires_at) {
+            // 实时到期降级：行状态仍为 active 但已过到期时间 → 按 expired 呈现。
+            // 生命周期扫描已经写入的 grace_period 必须原样呈现：宽限期是
+            // 续费的合法窗口，客户端据此下 renew/upgrade 而不是新购。
+            let membership_status = if membership.status == "grace_period" {
+                "grace_period".to_owned()
+            } else if membership_expired(&membership.expires_at) {
                 "expired".to_owned()
             } else {
                 membership.status.clone()
@@ -4427,7 +4431,9 @@ async fn load_status(
         active: membership
             .as_ref()
             .map(|item| {
-                item.rank > 0 && item.status != "expired" && !membership_expired(&item.expires_at)
+                item.rank > 0
+                    && (item.status == "grace_period"
+                        || (item.status != "expired" && !membership_expired(&item.expires_at)))
             })
             .unwrap_or(false),
         plan_rank: membership.as_ref().map(|item| item.rank).unwrap_or(0),
@@ -14372,6 +14378,11 @@ fn membership_status_label(status: &str) -> &'static str {
     match status.trim().to_ascii_lowercase().as_str() {
         "active" => "active",
         "pending_activation" | "pending" => "pending",
+        // Grace is the renewal window after `expires_at` (a row the lifecycle
+        // sweep has moved to grace_period). Collapsing it into `free` made
+        // renewal validation (`item.status == "grace_period"`) unreachable and
+        // hid the window from the client, which then sent `purchase`.
+        "grace_period" => "grace_period",
         "expired" => "expired",
         _ => "free",
     }
@@ -15106,6 +15117,19 @@ mod tests {
         assert!(source.contains("fn membership_expired"));
         assert!(source.contains("!membership_expired(&item.expires_at)"));
         assert!(source.contains("item.rank > 0"));
+    }
+
+    #[test]
+    fn grace_period_is_preserved_and_reports_active_for_renewal() {
+        assert_eq!("grace_period", membership_status_label("grace_period"));
+        assert_eq!("active", membership_status_label("active"));
+        // A grace row is the renewal window after `expires_at`: the info
+        // projection must keep that status instead of masking it as expired,
+        // and the status projection must report it active so checkout clients
+        // send renew/upgrade rather than a fresh purchase.
+        let source = include_str!("postgres.rs");
+        assert!(source.contains("if membership.status == \"grace_period\""));
+        assert!(source.contains("item.status == \"grace_period\""));
     }
 
     fn paid_seat_expansion_command(

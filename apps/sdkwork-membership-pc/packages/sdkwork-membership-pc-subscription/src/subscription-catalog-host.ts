@@ -51,6 +51,13 @@ export interface SdkworkSubscriptionCatalogCheckoutModalProps {
 
 export interface SdkworkSubscriptionMemberSummary {
   membershipTierKey: string;
+  /**
+   * Concrete current plan rank used to decide renew/upgrade/downgrade.
+   * Hosts that compute the tier key from the same membership summary should
+   * pass it so ranks sharing a display tier key (2 and 3 -> "peak") stay
+   * distinguishable.
+   */
+  planRank?: number | null;
   pointBalance?: number | null;
 }
 

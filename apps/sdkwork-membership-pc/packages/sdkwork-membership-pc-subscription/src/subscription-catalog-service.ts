@@ -116,8 +116,15 @@ async function fetchMemberSummary(
 
   try {
     const statusPayload = await membershipAppService.memberships.current.status.retrieve();
-    const status = unwrapSdkworkMembershipResponse<{ planRank?: number | string } | null>(statusPayload);
-    const planRank = toNullableSdkworkMembershipNumber(status?.planRank);
+    const status = unwrapSdkworkMembershipResponse<{
+      active?: boolean;
+      planRank?: number | string;
+    } | null>(statusPayload);
+    // An expired subscription (or one past its grace window) must not keep its
+    // old plan marked "current": the card would then send `renew` for a
+    // membership the backend no longer treats as active and the checkout would
+    // fail. Without a current rank the catalog offers a fresh `purchase`.
+    const planRank = status?.active ? toNullableSdkworkMembershipNumber(status.planRank) : null;
     return resolveMemberSummaryFromPlanRank(planRank);
   } catch {
     return null;

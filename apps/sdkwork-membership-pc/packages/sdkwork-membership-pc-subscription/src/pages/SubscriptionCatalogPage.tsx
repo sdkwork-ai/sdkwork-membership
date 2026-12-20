@@ -266,10 +266,9 @@ export function SdkworkSubscriptionCatalogPage({
       return;
     }
 
-    if (
-      membershipTierKey === SDKWORK_SUBSCRIPTION_CATALOG_UNAVAILABLE_TIER_KEY
-      || memberSummary?.membershipTierKey === membershipTierKey
-    ) {
+    // The plan grid already disables lower (downgrade) and unavailable cards.
+    // The current plan card must stay selectable: clicking it starts a renewal.
+    if (membershipTierKey === SDKWORK_SUBSCRIPTION_CATALOG_UNAVAILABLE_TIER_KEY) {
       return;
     }
 

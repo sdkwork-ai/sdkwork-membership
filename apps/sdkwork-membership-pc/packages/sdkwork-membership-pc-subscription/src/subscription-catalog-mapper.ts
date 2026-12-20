@@ -451,20 +451,37 @@ export function mapPackagesToPlanCards(
       const originalPriceCny = toNullableSdkworkMembershipNumber(pkg.originalPrice);
       const pointAmount = toSdkworkMembershipNumber(pkg.pointAmount);
       const durationDays = toSdkworkMembershipNumber(pkg.durationDays, 30);
+      // Decide the lifecycle action by concrete plan rank, not by the display
+      // tier key: ranks 2 and 3 share the "peak" key, so a key comparison
+      // wrongly marked the rank-3 plan as the current plan for a rank-2 member
+      // and blocked the upgrade. `planRank === currentRank` means "renew this
+      // plan" (the card stays clickable); only a lower rank is unsupported
+      // (downgrade is rejected by the backend).
+      const currentRank = memberSummary?.planRank ?? null;
+      const hasCurrentRank = currentRank !== null && currentRank > 0;
+      const isCurrentPlan = hasCurrentRank
+        ? rank === currentRank
+        : memberSummary?.membershipTierKey === display.membershipTierKey;
+      const isDowngrade = hasCurrentRank && rank > 0 && rank < currentRank;
       const disabled =
-        memberSummary?.membershipTierKey === display.membershipTierKey
+        isDowngrade
         || display.membershipTierKey === SDKWORK_SUBSCRIPTION_CATALOG_UNAVAILABLE_TIER_KEY;
       const priceLabel = formatPriceLabel(priceCny);
       const originalPriceLabel = originalPriceCny ? formatOriginalPriceLabel(originalPriceCny) : "";
       const discountTag = Array.isArray(pkg.tags) ? pkg.tags[0] : undefined;
+      const buttonText = isDowngrade
+        ? translate("downgrade_unavailable", "暂不支持降级")
+        : isCurrentPlan && !disabled
+          ? translate("renew_plan", "续费")
+          : disabled
+            ? translate("current_plan", "当前计划")
+            : discountTag
+              ? `${priceLabel} ${discountTag}`
+              : priceLabel;
 
       return {
         buttonStyle: resolveButtonStyle(disabled),
-        buttonText: disabled
-          ? translate("current_plan", "当前计划")
-          : discountTag
-            ? `${priceLabel} ${discountTag}`
-            : priceLabel,
+        buttonText,
         disabled,
         features: resolveFeatureTemplates(rank, pointAmount, durationDays, translate),
         id: String(packageNumericId),
@@ -507,14 +524,21 @@ export function mapPackagesToTierColumns(
       const priceCny = toNullableSdkworkMembershipNumber(pkg.price);
       const originalPriceCny = toNullableSdkworkMembershipNumber(pkg.originalPrice);
       const durationDays = toSdkworkMembershipNumber(pkg.durationDays, 30);
-      const isCurrentPlan = memberSummary?.membershipTierKey === display.membershipTierKey;
+      const currentRank = memberSummary?.planRank ?? null;
+      const hasCurrentRank = currentRank !== null && currentRank > 0;
+      const isCurrentPlan = hasCurrentRank
+        ? rank === currentRank
+        : memberSummary?.membershipTierKey === display.membershipTierKey;
+      const isDowngrade = hasCurrentRank && rank > 0 && rank < currentRank;
       const priceLabel = formatPriceLabel(priceCny);
       const discountTag = Array.isArray(pkg.tags) ? pkg.tags[0] : undefined;
 
       return {
-        buttonDisabled: isCurrentPlan,
-        buttonText: isCurrentPlan
-          ? translate("current_plan", "当前计划")
+        buttonDisabled: isDowngrade,
+        buttonText: isDowngrade
+          ? translate("downgrade_unavailable", "暂不支持降级")
+          : isCurrentPlan
+            ? translate("renew_plan", "续费")
           : discountTag
             ? `¥${priceLabel} ${discountTag}`
             : `¥${priceLabel} ${translate("first_year_60", "首年6折")}`,
