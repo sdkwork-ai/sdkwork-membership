@@ -26,8 +26,9 @@ use sdkwork_iam_directory_repository_sqlx::{
 };
 use sdkwork_membership_repository_sqlx::shared::current_timestamp_string;
 use sdkwork_membership_repository_sqlx::{
-    AccountEnterpriseServiceAvailability, AdminGrantTeamSubscriptionCommand, AdminMembershipStore,
-    AdminMembershipSubject, AppMembershipStore, AppMembershipTeamScope, AssignTeamSeatCommand,
+    AccountEnterpriseServiceAvailability, AdminExpandTeamSubscriptionSeatsCommand,
+    AdminGrantTeamSubscriptionCommand, AdminMembershipStore, AdminMembershipSubject,
+    AppMembershipStore, AppMembershipTeamScope, AssignTeamSeatCommand,
     PostgresCommerceMembershipStore,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -285,6 +286,32 @@ fn operator() -> AdminMembershipSubject {
         operator_id: OPERATOR_USER,
         operator_type: 1,
     }
+}
+
+fn operator_expand_command(
+    request_id: &str,
+    seats: i64,
+) -> AdminExpandTeamSubscriptionSeatsCommand {
+    AdminExpandTeamSubscriptionSeatsCommand {
+        subject: operator(),
+        organization_id: ORGANIZATION.to_owned(),
+        seats,
+        reason: Some("quota rescue".to_owned()),
+        request_id: request_id.to_owned(),
+        requested_at: current_timestamp_string(),
+    }
+}
+
+fn store_with_team_credit_settlement(pool: &PgPool) -> PostgresCommerceMembershipStore {
+    let availability = AccountEnterpriseServiceAvailability::new(Arc::new(
+        PostgresBillingPolicyStore::new(pool.clone()),
+    ));
+    PostgresCommerceMembershipStore::with_organization_directory(
+        pool.clone(),
+        Arc::new(FakeDirectory),
+    )
+    .with_enterprise_service_availability(Arc::new(availability))
+    .with_team_credit_lot_port(Arc::new(PostgresCommerceAccountStore::new(pool.clone())))
 }
 
 async fn seed_team_catalog(pool: &PgPool) {
@@ -659,4 +686,171 @@ async fn operator_grant_issues_usable_token_bank_credits_before_the_next_seat_as
         .await
         .expect("the seat allocation right after the grant must find usable Credits");
     assert_eq!(assigned.seat_no, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_seat_expansion_adds_seats_and_prorates_current_cycle_credits() {
+    let (pool, _legacy_store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+    sqlx::query(
+        "UPDATE membership_package
+         SET seat_credit_monthly_amount = 2000,
+             seat_credit_policy_version = 'team-credit-v1'
+         WHERE id = 'pkg-team-month'",
+    )
+    .execute(&pool)
+    .await
+    .expect("configure the team monthly credit policy");
+    sqlx::raw_sql(include_str!(
+        "../../../../sdkwork-account/database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline in the isolated schema");
+    let store = store_with_team_credit_settlement(&pool);
+
+    let opened = store
+        .grant_admin_team_subscription(grant_command("grant-before-expand", 5, false))
+        .await
+        .expect("grant opens the team subscription");
+    let base_lot: i64 = sqlx::query_scalar(
+        "SELECT CAST(COALESCE(SUM(granted_amount), 0) AS BIGINT)
+         FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("base team credit lot");
+    assert_eq!(base_lot, 10_000);
+
+    let expanded = store
+        .expand_admin_team_subscription_seats(operator_expand_command("expand-1", 3))
+        .await
+        .expect("operator expands the running team subscription");
+    assert_eq!(expanded.subscription_id, opened.subscription_id);
+    assert_eq!(expanded.seats_purchased, 8);
+    assert_eq!(expanded.seats_available, 8);
+
+    let expansion: (String, i64) = sqlx::query_as(
+        "SELECT status, amount
+         FROM membership_team_credit_posting
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND kind = 'expansion'
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(&expanded.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("expansion credit obligation");
+    assert_eq!(expansion.0, "posted");
+    assert!(
+        expansion.1 > 5_000 && expansion.1 <= 6_000,
+        "three added seats must receive a prorated part of 3 x 2000 Credits, got {}",
+        expansion.1
+    );
+    let total_lot: i64 = sqlx::query_scalar(
+        "SELECT CAST(COALESCE(SUM(granted_amount), 0) AS BIGINT)
+         FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("total team credit lots");
+    assert_eq!(total_lot, 10_000 + expansion.1);
+
+    let audit: (String, String, String, String, String) = sqlx::query_as(
+        "SELECT action, reason, CAST(metadata AS TEXT), operator_id, user_id
+         FROM membership_change_log
+         WHERE tenant_id = CAST($1 AS TEXT)
+           AND organization_id = CAST($2 AS TEXT)
+           AND subscription_id = $3
+           AND reason = 'admin_team_seat_expansion'
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(ORGANIZATION)
+    .bind(&expanded.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("admin seat expansion audit");
+    assert_eq!(audit.0, "seat_purchase");
+    assert_eq!(audit.1, "admin_team_seat_expansion");
+    assert_eq!(audit.3, OPERATOR_USER.to_string());
+    assert_eq!(audit.4, OWNER_USER.to_string());
+    let metadata: serde_json::Value =
+        serde_json::from_str(&audit.2).expect("admin seat expansion metadata");
+    assert_eq!(metadata["mode"], "admin_team_seat_expansion");
+    assert_eq!(metadata["seats"], 3);
+    assert_eq!(metadata["previousSeats"], 5);
+    assert_eq!(metadata["totalSeats"], 8);
+    assert_eq!(metadata["requestId"], "expand-1");
+
+    let replay = store
+        .expand_admin_team_subscription_seats(operator_expand_command("expand-1", 3))
+        .await
+        .expect("idempotent expansion replay");
+    assert_eq!(replay.seats_purchased, 8);
+    let expansion_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM membership_team_credit_posting
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND kind = 'expansion'",
+    )
+    .bind(TENANT)
+    .bind(&expanded.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("expansion posting count after replay");
+    assert_eq!(expansion_count, 1, "a replay must not issue a second grant");
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM membership_change_log
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND reason = 'admin_team_seat_expansion'",
+    )
+    .bind(TENANT)
+    .bind(&expanded.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("expansion audit count after replay");
+    assert_eq!(audit_count, 1);
+
+    let conflict = store
+        .expand_admin_team_subscription_seats(operator_expand_command("expand-1", 4))
+        .await
+        .expect_err("reusing the key with another seat count must conflict");
+    assert!(
+        conflict
+            .message()
+            .starts_with("admin_seat_expansion_idempotency_conflict"),
+        "{}",
+        conflict.message()
+    );
+
+    let ceiling = store
+        .expand_admin_team_subscription_seats(operator_expand_command("expand-too-many", 20))
+        .await
+        .expect_err("expansion above the term seat ceiling must conflict");
+    assert!(
+        ceiling.message().starts_with("team_subscription_seat_range"),
+        "{}",
+        ceiling.message()
+    );
+    let final_seats: i64 = sqlx::query_scalar(
+        "SELECT CAST(seats_purchased AS BIGINT)
+         FROM membership_subscription
+         WHERE id = $1 AND tenant_id = CAST($2 AS TEXT)",
+    )
+    .bind(&expanded.subscription_id)
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("final seats_purchased");
+    assert_eq!(final_seats, 8);
 }

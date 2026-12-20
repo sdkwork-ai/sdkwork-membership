@@ -2812,6 +2812,32 @@ pub struct AdminGrantTeamSubscriptionCommand {
     pub requested_at: String,
 }
 
+/// Operator command that expands an organization's running team subscription
+/// by additional seats without an order or payment.
+///
+/// The operator names the organization and the number of seats to add. The
+/// command reuses the paid `add_seats` accounting (licensed seat pool plus a
+/// prorated current-cycle team-Credit obligation) but has no order/payment
+/// rows, exactly like the operator grant path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminExpandTeamSubscriptionSeatsCommand {
+    /// Tenant/operator scope resolved from the backend principal.
+    pub subject: AdminMembershipSubject,
+    /// IAM organization id whose running team subscription is expanded. The
+    /// organization must belong to `subject.tenant_id`; membership verifies it
+    /// through the IAM directory port.
+    pub organization_id: String,
+    /// Number of additional seats to license (not the new total).
+    pub seats: i64,
+    /// Operator note stored in the seat-purchase change log.
+    pub reason: Option<String>,
+    /// Client-generated idempotency key scoped to the tenant and organization.
+    /// A replay returns the already expanded subscription without adding seats
+    /// or issuing a second Credit obligation.
+    pub request_id: String,
+    pub requested_at: String,
+}
+
 pub trait AdminMembershipStore {
     fn shrink_team_subscription<'a>(
         &'a self,
@@ -3060,6 +3086,18 @@ pub trait AdminMembershipStore {
     fn grant_admin_team_subscription<'a>(
         &'a self,
         command: AdminGrantTeamSubscriptionCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem>;
+
+    /// Expands an organization's running team subscription by additional seats
+    /// without an order or payment.
+    ///
+    /// The paid `add_seats` accounting is reused: `seats_purchased` grows and a
+    /// prorated team-Credit obligation for the remainder of the current cycle
+    /// is recorded for the added seats. `idempotencyKey` makes a replay return
+    /// the same subscription without a second expansion or Credit obligation.
+    fn expand_admin_team_subscription_seats<'a>(
+        &'a self,
+        command: AdminExpandTeamSubscriptionSeatsCommand,
     ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem>;
 }
 

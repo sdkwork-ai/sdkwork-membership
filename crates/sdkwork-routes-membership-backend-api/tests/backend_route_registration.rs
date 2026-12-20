@@ -395,6 +395,65 @@ fn team_subscription_grant_is_registered_with_manage_permission() {
 }
 
 #[test]
+fn team_subscription_expand_seats_is_registered_with_manage_permission() {
+    let manifest = backend_route_manifest();
+    let route = manifest
+        .match_route(
+            "POST",
+            "/backend/v3/api/memberships/team_subscriptions/expand_seats",
+        )
+        .expect("POST team_subscriptions/expand_seats must be registered");
+    assert_eq!("teamSubscriptions.expandSeats", route.operation_id);
+    assert_eq!(
+        Some("commerce.memberships.manage"),
+        route.required_permission,
+        "expanding a subscription is an operator management command",
+    );
+
+    assert!(
+        ADMIN_ROUTER_SOURCE
+            .contains("/backend/v3/api/memberships/team_subscriptions/expand_seats"),
+        "the admin router must mount the expand_seats route",
+    );
+    assert!(ADMIN_ROUTER_SOURCE.contains("post(expand_team_subscription_seats)"));
+
+    let contract: serde_json::Value =
+        serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");
+    let operation =
+        &contract["paths"]["/backend/v3/api/memberships/team_subscriptions/expand_seats"]["post"];
+    assert_eq!("teamSubscriptions.expandSeats", operation["operationId"]);
+    assert_eq!(
+        "commerce.memberships.manage",
+        operation["x-sdkwork-permission"]
+    );
+    assert_eq!(
+        "#/components/schemas/AdminTeamSubscriptionExpandSeatsRequest",
+        operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+    );
+    assert_eq!(
+        "#/components/schemas/AdminTeamSubscriptionResponse",
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+    );
+
+    let request = &contract["components"]["schemas"]
+        ["AdminTeamSubscriptionExpandSeatsRequest"];
+    let required = request["required"].as_array().expect("required fields");
+    for field in ["organizationId", "seats", "idempotencyKey"] {
+        assert!(
+            required.iter().any(|value| value == field),
+            "{field} must be required",
+        );
+    }
+    let seats = &request["properties"]["seats"];
+    assert_eq!("string", seats["type"], "seats must be a string");
+    assert_eq!("int64", seats["format"], "seats must be int64");
+    assert_eq!(
+        true, seats["x-sdkwork-int64-string"],
+        "seats must declare x-sdkwork-int64-string",
+    );
+}
+
+#[test]
 fn admin_package_read_model_exposes_the_team_seat_range() {
     let contract: serde_json::Value =
         serde_json::from_str(OPENAPI_SOURCE).expect("backend OpenAPI must be valid JSON");

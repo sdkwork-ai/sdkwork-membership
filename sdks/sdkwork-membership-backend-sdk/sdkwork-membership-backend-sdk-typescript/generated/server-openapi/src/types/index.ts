@@ -93,3 +93,4 @@ export type { AdminTeamSeatBulkReleaseResponse } from './admin-team-seat-bulk-re
 export type { SdkWorkResourceDataAdminTeamSeatBulkReleaseResult } from './sdk-work-resource-data-admin-team-seat-bulk-release-result';
 export type { AdminTeamSeatAuditListResponse } from './admin-team-seat-audit-list-response';
 export type { SdkWorkPageDataTeamSeatAuditEntries } from './sdk-work-page-data-team-seat-audit-entries';
+export type { AdminTeamSubscriptionExpandSeatsRequest } from './admin-team-subscription-expand-seats-request';

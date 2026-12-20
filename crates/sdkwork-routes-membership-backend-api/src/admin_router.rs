@@ -30,7 +30,8 @@ use sdkwork_membership_repository_sqlx::{
     is_valid_membership_seat_policy_update, AdminAddTeamSeatBlacklistCommand,
     AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand, AdminBulkReleaseTeamSeatsCommand,
     AdminCreateTeamSeatPolicyCommand,
-    AdminDeleteTeamSeatPolicyCommand, AdminExportTeamSeatsQuery, AdminGrantTeamSubscriptionCommand,
+    AdminDeleteTeamSeatPolicyCommand, AdminExpandTeamSubscriptionSeatsCommand,
+    AdminExportTeamSeatsQuery, AdminGrantTeamSubscriptionCommand,
     AdminMembershipPackageGroupMutation, AdminMembershipPackageMutation,
     AdminMembershipPlanMutation, AdminMembershipProgramContactMutation,
     AdminMembershipProgramTierMutation, AdminMembershipQualificationItem, AdminMembershipStore,
@@ -133,6 +134,16 @@ struct AdminTeamSubscriptionGrantRequest {
     #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
     seats: Option<i64>,
     extend_existing: Option<bool>,
+    reason: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminTeamSubscriptionExpandSeatsRequest {
+    organization_id: Option<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64::option", default)]
+    seats: Option<i64>,
     reason: Option<String>,
     idempotency_key: Option<String>,
 }
@@ -477,6 +488,10 @@ pub fn admin_membership_router_with_store(
         .route(
             "/backend/v3/api/memberships/team_subscriptions/grant",
             post(grant_team_subscription),
+        )
+        .route(
+            "/backend/v3/api/memberships/team_subscriptions/expand_seats",
+            post(expand_team_subscription_seats),
         )
         .route(
             "/backend/v3/api/memberships/team_subscriptions/shrink",
@@ -1352,6 +1367,58 @@ async fn grant_team_subscription(
                     reason,
                     request_id: idempotency_key,
                     requested_at: current_timestamp_string(),
+                })
+                .await
+                .map_err(map_admin_team_seat_error)?;
+            Ok(ItemEnvelope { item })
+        }
+        .await,
+    )
+}
+
+/// `POST /backend/v3/api/memberships/team_subscriptions/expand_seats`.
+///
+/// Expands an organization's running team subscription by additional seats
+/// without an order or payment. The added seats contribute the same prorated
+/// current-cycle team-Credit obligation as the paid `add_seats` action.
+async fn expand_team_subscription_seats(
+    ctx: WebRequestContext,
+    State(state): State<AdminMembershipState>,
+    body: Bytes,
+) -> axum::response::Response {
+    finish_api_created(
+        &ctx,
+        async {
+            let subject = admin_membership_subject_from_context(&ctx)?;
+            let request = parse_body::<AdminTeamSubscriptionExpandSeatsRequest>(
+                &body,
+                "team subscription seat expansion",
+            )?;
+            let organization_id =
+                resolve_admin_organization_target(&subject, request.organization_id.as_deref())?;
+            let seats = request
+                .seats
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    ApiProblem::bad_request(
+                        "seats must be a positive int64 value (additional seats)",
+                    )
+                })?;
+            let idempotency_key = normalize_required_text(
+                request.idempotency_key.as_deref(),
+                "idempotencyKey",
+                MAX_CODE_LEN,
+            )?;
+            let reason = normalize_optional_bounded_text(request.reason.as_deref(), "reason", 200)?;
+            let item = state
+                .store
+                .expand_admin_team_subscription_seats(AdminExpandTeamSubscriptionSeatsCommand {
+                        subject,
+                        organization_id,
+                        seats,
+                        reason,
+                        request_id: idempotency_key,
+                        requested_at: current_timestamp_string(),
                 })
                 .await
                 .map_err(map_admin_team_seat_error)?;
@@ -2244,6 +2311,8 @@ fn map_admin_team_seat_error(error: CommerceServiceError) -> ApiProblem {
         | "team_seat_shrink_below_floor"
         | "team_seat_shrink_future_periods_unsupported"
         | "team_seat_shrink_idempotency_conflict"
+        | "admin_seat_expansion_idempotency_conflict"
+        | "admin_seat_expansion_stale"
         | "team_term_price_unavailable" => ApiProblem::conflict(message).with_reason(reason),
         "seat_assignment_not_found"
         | "team_subscription_not_found"

@@ -38,7 +38,8 @@ use crate::shared::{
 use crate::{
     default_billing_cycle_for_duration, is_valid_membership_billing_cycle,
     plan_audience_change_conflicts, validate_membership_seat_policy_update,
-    AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand, AdminExportTeamSeatsQuery,
+    AdminAllocateTeamSeatsCommand, AdminAssignTeamSeatCommand,
+    AdminExpandTeamSubscriptionSeatsCommand, AdminExportTeamSeatsQuery,
     AdminGrantTeamSubscriptionCommand, AdminMembershipEntitlementItem, AdminMembershipFuture,
     AdminMembershipMemberItem, AdminMembershipPackageGroupItem, AdminMembershipPackageItem,
     AdminMembershipPlanItem, AdminMembershipProgramItem, AdminMembershipProgramTier,
@@ -1844,6 +1845,21 @@ impl AdminMembershipStore for PostgresCommerceMembershipStore {
     ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem> {
         Box::pin(async move {
             grant_admin_team_subscription(
+                &self.pool,
+                self.organization_directory.as_ref(),
+                self.team_credit_lot_port.as_deref(),
+                command,
+            )
+            .await
+        })
+    }
+
+    fn expand_admin_team_subscription_seats<'a>(
+        &'a self,
+        command: AdminExpandTeamSubscriptionSeatsCommand,
+    ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem> {
+        Box::pin(async move {
+            expand_admin_team_subscription_seats(
                 &self.pool,
                 self.organization_directory.as_ref(),
                 self.team_credit_lot_port.as_deref(),
@@ -12183,7 +12199,7 @@ async fn grant_admin_team_subscription(
         // path when the first call committed the subscription but its inline
         // credit settlement failed. Re-settling before the replay response
         // makes the next seat allocation find the Credits.
-        settle_admin_grant_team_credits(
+        settle_team_credit_obligation(
             pool,
             team_credit_lot_port,
             tenant_id,
@@ -12415,7 +12431,7 @@ async fn grant_admin_team_subscription(
     // obligation through the account-owned Token Bank port before returning:
     // the very next operator action is normally a seat allocation, which the
     // service-availability gate refuses while no usable Credits exist.
-    settle_admin_grant_team_credits(
+    settle_team_credit_obligation(
         pool,
         team_credit_lot_port,
         tenant_id,
@@ -12440,7 +12456,7 @@ async fn grant_admin_team_subscription(
 /// idempotent by `requestId`, and the replay path re-runs this settlement, so
 /// a retry recovers without creating a second subscription. Without a port the
 /// periodic lifecycle sweep remains the only issuer (legacy/test wiring).
-async fn settle_admin_grant_team_credits(
+async fn settle_team_credit_obligation(
     pool: &PgPool,
     team_credit_lot_port: Option<&dyn AccountTokenBankLotPort>,
     tenant_id: i64,
@@ -12458,6 +12474,338 @@ async fn settle_admin_grant_team_credits(
         &now,
     )
     .await?;
+    Ok(())
+}
+
+/// Expands an organization's running team subscription without an order.
+///
+/// This is the operator counterpart of the paid `add_seats` action: the
+/// licensed pool grows and the added seats receive the same prorated
+/// current-cycle team-Credit obligation the paid expansion records. There is no
+/// order or payment row. `request_id` is the idempotency key; a replay returns
+/// the already expanded subscription and re-settles its pending Credits.
+async fn expand_admin_team_subscription_seats(
+    pool: &PgPool,
+    organization_directory: &dyn IamOrganizationDirectory,
+    team_credit_lot_port: Option<&dyn AccountTokenBankLotPort>,
+    command: AdminExpandTeamSubscriptionSeatsCommand,
+) -> AppMembershipResult<AdminTeamSubscriptionItem> {
+    validate_admin_team_seat_expansion(&command)?;
+    let tenant_id = command.subject.tenant_id;
+    let tenant_text = tenant_id_text(tenant_id);
+    let organization_id = command.organization_id.trim().to_owned();
+    let request_id = command.request_id.trim().to_owned();
+    let requested_at = command.requested_at.trim().to_owned();
+    let numeric_organization_id = parse_membership_numeric_organization_scope(&organization_id);
+
+    let organization = organization_directory
+        .load_organization(&tenant_text, &organization_id)
+        .await
+        .map_err(|error| directory_error("load organization for team seat expansion", error))?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found(
+                "organization_not_found: the target organization does not exist in this tenant",
+            )
+        })?;
+    if !organization.status.eq_ignore_ascii_case("active") {
+        return Err(CommerceServiceError::conflict(
+            "organization_inactive: the target organization is not active",
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(|error| {
+        store_error(
+            "failed to begin admin team seat expansion transaction",
+            error,
+        )
+    })?;
+    let lock_key =
+        format!("membership-admin-seat-expansion:{tenant_id}:{organization_id}:{request_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(&lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to lock admin team seat expansion", error))?;
+
+    let replayed = sqlx::query(
+        r#"
+        SELECT subscription_id, CAST(COALESCE(metadata, '{}'::jsonb) AS TEXT) AS metadata
+        FROM membership_change_log
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND action = 'seat_purchase'
+          AND reason = 'admin_team_seat_expansion'
+          AND COALESCE(metadata ->> 'requestId', '') = $3
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(&organization_id)
+    .bind(&request_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| {
+        store_error(
+            "failed to inspect admin team seat expansion replay",
+            error,
+        )
+    })?;
+    if let Some(replayed) = replayed.as_ref() {
+        let replayed_subscription_id = string_cell(replayed, "subscription_id");
+        let metadata =
+            serde_json::from_str::<serde_json::Value>(&string_cell(replayed, "metadata"))
+                .unwrap_or(serde_json::Value::Null);
+        if metadata.get("seats").and_then(serde_json::Value::as_i64) != Some(command.seats) {
+            return Err(CommerceServiceError::conflict(
+                "admin_seat_expansion_idempotency_conflict: the idempotency key was already used with a different seat count",
+            ));
+        }
+        tx.rollback().await.map_err(|error| {
+            store_error(
+                "failed to rollback replayed admin team seat expansion",
+                error,
+            )
+        })?;
+        settle_team_credit_obligation(
+            pool,
+            team_credit_lot_port,
+            tenant_id,
+            &replayed_subscription_id,
+        )
+        .await?;
+        return load_admin_team_subscription(pool, tenant_id, &organization_id)
+            .await?
+            .ok_or_else(|| {
+                CommerceServiceError::not_found(
+                    "team_subscription_not_found: the expanded subscription could not be reloaded",
+                )
+            });
+    }
+
+    let current_term = crate::team_term::load_current_team_term(
+        &mut *tx,
+        tenant_id,
+        &organization_id,
+        numeric_organization_id,
+        &requested_at,
+    )
+    .await?
+    .ok_or_else(|| {
+        CommerceServiceError::conflict(
+            "team_subscription_inactive: organization has no active team subscription for seat expansion",
+        )
+    })?;
+    let Some(term) = current_term.term.as_ref() else {
+        return Err(CommerceServiceError::conflict(
+            "team_term_price_unavailable: the current team term has no immutable price snapshot",
+        ));
+    };
+
+    // Lock the subscription row so concurrent seat mutations cannot both read
+    // the same purchased-seat total. The term snapshot above is compared under
+    // the lock to reject a stale race with a retryable conflict.
+    let locked = sqlx::query(
+        r#"
+        SELECT CAST(seats_purchased AS BIGINT) AS seats_purchased,
+               CAST(version AS BIGINT) AS version,
+               CAST(owner_user_id AS TEXT) AS owner_user_id
+        FROM membership_subscription
+        WHERE id = $1
+          AND tenant_id = CAST($2 AS TEXT)
+          AND status = 'active'
+        FOR UPDATE
+        "#,
+    )
+    .bind(&current_term.subscription_id)
+    .bind(tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to lock team subscription for seat expansion", error))?
+    .ok_or_else(|| {
+        CommerceServiceError::conflict(
+            "team_subscription_inactive: organization has no active team subscription for seat expansion",
+        )
+    })?;
+    let seats_purchased = integer_cell(&locked, "seats_purchased");
+    let version = integer_cell(&locked, "version");
+    if seats_purchased != current_term.seats_purchased
+        || version != current_term.subscription_version
+    {
+        return Err(CommerceServiceError::conflict(
+            "admin_seat_expansion_stale: the team subscription changed while expanding seats",
+        ));
+    }
+    let new_total = seats_purchased.checked_add(command.seats).ok_or_else(|| {
+        CommerceServiceError::conflict("team_subscription_seat_range: seat total overflows")
+    })?;
+    if new_total > term.seat_ceiling {
+        return Err(CommerceServiceError::conflict(format!(
+            "team_subscription_seat_range: seats must not exceed the team term ceiling {}",
+            term.seat_ceiling
+        )));
+    }
+    let owner_user_id = string_cell(&locked, "owner_user_id");
+
+    crate::team_credit::ensure_team_credit_cycle_in_tx(
+        &mut tx,
+        tenant_id,
+        &current_term.subscription_id,
+        &requested_at,
+        true,
+    )
+    .await?;
+    let updated = sqlx::query(
+        r#"
+        UPDATE membership_subscription
+        SET seats_purchased = seats_purchased + $1,
+            version = version + 1,
+            updated_at = CAST($2 AS TIMESTAMPTZ)
+        WHERE id = $3
+          AND tenant_id = CAST($4 AS TEXT)
+          AND status = 'active'
+          AND version = $5
+        "#,
+    )
+    .bind(command.seats)
+    .bind(&requested_at)
+    .bind(&current_term.subscription_id)
+    .bind(tenant_id)
+    .bind(version)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to expand membership subscription seats", error))?;
+    if updated.rows_affected() != 1 {
+        return Err(CommerceServiceError::conflict(
+            "admin_seat_expansion_stale: the team subscription changed while expanding seats",
+        ));
+    }
+
+    let admin_order_id = format!("admin-seat-expansion:{request_id}");
+    crate::team_credit::record_team_expansion_credit_in_tx(
+        &mut tx,
+        tenant_id,
+        &current_term.subscription_id,
+        &admin_order_id,
+        &current_term.period_id,
+        term.version,
+        &requested_at,
+        &current_term.period_ends_at,
+        command.seats,
+        &requested_at,
+    )
+    .await?;
+
+    insert_admin_team_seat_expansion_change_log(
+        &mut tx,
+        &command,
+        &organization_id,
+        &current_term.subscription_id,
+        &owner_user_id,
+        seats_purchased,
+        new_total,
+        &requested_at,
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|error| store_error("failed to commit admin team seat expansion", error))?;
+
+    settle_team_credit_obligation(
+        pool,
+        team_credit_lot_port,
+        tenant_id,
+        &current_term.subscription_id,
+    )
+    .await?;
+
+    load_admin_team_subscription(pool, tenant_id, &organization_id)
+        .await?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found(
+                "team_subscription_not_found: the expanded subscription could not be reloaded",
+            )
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_admin_team_seat_expansion_change_log(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &AdminExpandTeamSubscriptionSeatsCommand,
+    organization_id: &str,
+    subscription_id: &str,
+    owner_user_id: &str,
+    previous_seats: i64,
+    total_seats: i64,
+    created_at: &str,
+) -> AppMembershipResult<()> {
+    let metadata = serde_json::json!({
+        "mode": "admin_team_seat_expansion",
+        "seats": command.seats,
+        "previousSeats": previous_seats,
+        "totalSeats": total_seats,
+        "requestId": command.request_id.trim(),
+        "organizationId": organization_id.trim(),
+        "operatorNote": command.reason.as_deref().unwrap_or("").trim(),
+    });
+    sqlx::query(
+        r#"
+        INSERT INTO membership_change_log
+            (id, uuid, tenant_id, organization_id, subscription_id, user_id, action,
+             from_status, to_status, from_plan_id, operator_id, operator_type, reason,
+             metadata, created_at)
+        VALUES
+            ($1, $2, CAST($3 AS TEXT), $4, $5, $6, 'seat_purchase', NULL, NULL, NULL,
+             $7, 'user', 'admin_team_seat_expansion', $8::JSONB, CAST($9 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(crate::entity_id::next_snowflake_i64())
+    .bind(sdkwork_utils_rust::uuid())
+    .bind(command.subject.tenant_id.to_string())
+    .bind(organization_id.trim())
+    .bind(subscription_id)
+    .bind(owner_user_id)
+    .bind(command.subject.operator_id.to_string())
+    .bind(metadata.to_string())
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to insert admin team seat expansion audit", error))?;
+    Ok(())
+}
+
+fn validate_admin_team_seat_expansion(
+    command: &AdminExpandTeamSubscriptionSeatsCommand,
+) -> AppMembershipResult<()> {
+    if command.organization_id.trim().is_empty() {
+        return Err(CommerceServiceError::validation(
+            "team_seat_expansion_organization_required: organization id is required",
+        ));
+    }
+    if !(1..=10_000).contains(&command.seats) {
+        return Err(CommerceServiceError::validation(
+            "team_subscription_seat_range: seats to add must be between 1 and 10000",
+        ));
+    }
+    let request_id = command.request_id.trim();
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err(CommerceServiceError::validation(
+            "team_seat_expansion_request_id_invalid: requestId is required and must be at most 128 characters",
+        ));
+    }
+    if request_id.chars().any(char::is_whitespace) {
+        return Err(CommerceServiceError::validation(
+            "team_seat_expansion_request_id_invalid: requestId must not contain whitespace",
+        ));
+    }
+    if let Some(reason) = command.reason.as_deref() {
+        if reason.trim().chars().count() > 200 {
+            return Err(CommerceServiceError::validation(
+                "team_seat_expansion_reason_too_long: the operator note must be at most 200 characters",
+            ));
+        }
+    }
     Ok(())
 }
 

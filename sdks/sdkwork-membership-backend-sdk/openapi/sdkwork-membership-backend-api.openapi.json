@@ -5053,6 +5053,113 @@
         "x-sdkwork-server-request-id": true,
         "description": "Same policy-delete semantics as DELETE, plus the released/retained/convertedToDirect counts in the response body for the UI. The canonical DELETE operation stays 204; this separate POST is the result-returning variant."
       }
+    },
+    "/backend/v3/api/memberships/team_subscriptions/expand_seats": {
+      "post": {
+        "tags": [
+          "memberships"
+        ],
+        "summary": "Expand an organization (team) seat subscription without an order.",
+        "description": "Operator seat-expansion path: adds licensed seats to an organization's running team token subscription without creating an order or collecting a payment. The added seats contribute the same prorated current-cycle team-Credit obligation the paid `add_seats` action records, and idempotencyKey makes the command idempotent.",
+        "operationId": "teamSubscriptions.expandSeats",
+        "x-sdkwork-permission": "commerce.memberships.manage",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminTeamSubscriptionExpandSeatsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTeamSubscriptionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-membership",
+        "x-sdkwork-api-authority": "sdkwork-membership-backend-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.teamSubscriptions",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "backend-api",
+        "x-sdkwork-server-request-id": true
+      }
     }
   },
   "components": {
@@ -8747,6 +8854,44 @@
           },
           "pageInfo": {
             "$ref": "#/components/schemas/PageInfo"
+          }
+        }
+      },
+      "AdminTeamSubscriptionExpandSeatsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organizationId",
+          "seats",
+          "idempotencyKey"
+        ],
+        "description": "Operator input for adding licensed seats to a running organization team subscription without an order or payment. `seats` is the number of ADDITIONAL seats; the backend records the same prorated current-cycle team-Credit obligation the paid add_seats action produces.",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "IAM organization id whose running team subscription is expanded. The backend verifies it belongs to the caller tenant through the IAM directory port."
+          },
+          "seats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "x-sdkwork-int64-string": true,
+            "description": "Number of additional seats to license (not the new total). Must be positive and keep the total at or below the current team term seat ceiling."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "Operator note stored in the seat-purchase change log."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Client-generated idempotency key scoped to the tenant and organization. A replay returns the subscription already expanded without adding seats or issuing a second Credit obligation."
           }
         }
       }

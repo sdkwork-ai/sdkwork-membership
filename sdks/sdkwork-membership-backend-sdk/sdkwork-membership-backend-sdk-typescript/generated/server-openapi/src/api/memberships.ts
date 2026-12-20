@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatBlacklistAddCommand, AdminTeamSeatBlacklistEntry, AdminTeamSeatBulkReleaseCommand, AdminTeamSeatBulkReleaseResult, AdminTeamSeatDetail, AdminTeamSeatExportCommand, AdminTeamSeatExportResult, AdminTeamSeatItem, AdminTeamSeatOverview, AdminTeamSeatPolicy, AdminTeamSeatPolicyCommand, AdminTeamSeatPolicyCreateCommand, AdminTeamSeatPolicyDeleteResult, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSeatUnmetCandidate, AdminTeamSubscriptionGrantRequest, AdminTeamSubscriptionItem, AdminTeamSubscriptionShrinkOutcome, AdminTeamSubscriptionShrinkRequest, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, SdkWorkPageDataTeamSeatAuditEntries, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatBlacklistAddCommand, AdminTeamSeatBlacklistEntry, AdminTeamSeatBulkReleaseCommand, AdminTeamSeatBulkReleaseResult, AdminTeamSeatDetail, AdminTeamSeatExportCommand, AdminTeamSeatExportResult, AdminTeamSeatItem, AdminTeamSeatOverview, AdminTeamSeatPolicy, AdminTeamSeatPolicyCommand, AdminTeamSeatPolicyCreateCommand, AdminTeamSeatPolicyDeleteResult, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSeatUnmetCandidate, AdminTeamSubscriptionExpandSeatsRequest, AdminTeamSubscriptionGrantRequest, AdminTeamSubscriptionItem, AdminTeamSubscriptionShrinkOutcome, AdminTeamSubscriptionShrinkRequest, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, SdkWorkPageDataTeamSeatAuditEntries, TeamSubscriptionStatus } from '../types';
 
 
 export interface MembershipsTeamSeatPolicyDispositionDeleteParams {
@@ -335,6 +335,11 @@ export class MembershipsTeamSubscriptionsApi {
 /** Irreversibly shrink organization team seat capacity. */
   async shrink(body: AdminTeamSubscriptionShrinkRequest, requestOptions?: ApiRequestOptions): Promise<AdminTeamSubscriptionShrinkOutcome> {
     return this.client.request<AdminTeamSubscriptionShrinkOutcome>(backendApiPath(`/memberships/team_subscriptions/shrink`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+/** Expand an organization (team) seat subscription without an order. */
+  async expandSeats(body: AdminTeamSubscriptionExpandSeatsRequest, requestOptions?: ApiRequestOptions): Promise<AdminTeamSubscriptionItem> {
+    return this.client.request<AdminTeamSubscriptionItem>(backendApiPath(`/memberships/team_subscriptions/expand_seats`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
   }
 }
 
