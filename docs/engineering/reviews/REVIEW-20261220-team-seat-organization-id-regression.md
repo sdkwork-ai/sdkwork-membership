@@ -74,7 +74,7 @@ membership adapter collapsed every account error into a stable but misleading
 
 ```text
 cargo test -p sdkwork-membership-repository-sqlx --lib --offline
-  -> 54 passed; 0 failed
+  -> 55 passed; 0 failed
 
 cargo test -p sdkwork-routes-membership-backend-api --lib --offline
   -> 9 passed; 0 failed (includes the new raw-iamorg organization-login test)
