@@ -109,6 +109,29 @@ The round-1/2 guarantees remain: team audit rows still store the raw subject.
   as strings. Admin IAM role pages only compare `organizationId === "0"` for the platform
   system-role sentinel.
 
+## Fail-closed organization claim resolution (no silent fallback to 0)
+
+Policy: a **missing** organization claim keeps the legitimate tenant-level sentinel `0`
+(or blank/`"0"`), but a **present organization claim that cannot be projected must reject
+the credential/request** — never fall back to `0`.
+
+- **forum / prompts legacy access-token readers**: JWT and `key=value` token organization
+  claims now go through canonical projection; present-but-invalid claims return `None`
+  (unauthenticated) instead of `unwrap_or(0)`. Valid `iamorg-…` claims project to their
+  numeric scope. Forum commit `8c26525` + test `0972411`; prompts `027a725` + `be00723`.
+  Forum lib 5 passed, prompts lib 7 passed.
+- **cloudrouter web_bridge**: `parse_legacy_subject_organization_id` now returns an
+  `Option<i64>`; missing/blank is `0`, an invalid present claim returns `None` so the
+  `TrustedRequestSubject` projection fails closed (401) instead of moving the caller to
+  the tenant-level lane. Commit `1ca11678b`, `sdkwork-cloudrouter-http` check passed.
+- **agents app read gate**: the caller organization scope is parsed via
+  `organization_id_u64()`; a malformed scope returns `false` (deny) instead of comparing
+  as organization `0`. Commit `545fa30`.
+- Other scan hits were legitimate: `Option<i64>` organization fields whose `0` is the
+  explicit tenant sentinel, or string columns where `unwrap_or("0")` means "no organization
+  set" (not a failed parse), or the search multipart id fields which are parsed but not
+  used for authorization scope.
+
 ## Surfaces rechecked with no conversion defect found
 
 - App membership team routes (`teamSubscription.*`, `teamSeats.*`, policies,
