@@ -314,10 +314,16 @@ impl AppMembershipPointsHistoryQuery {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminMembershipSubject {
     pub tenant_id: i64,
+    /// Numeric organization scope projected from the verified organization
+    /// subject. `0` is the tenant-level sentinel.
     pub organization_id: i64,
+    /// Raw verified organization subject (`iamorg-<uuid>` or a numeric id).
+    /// Empty for a tenant-level operator. Membership team rows key on this
+    /// value, never on the numeric projection.
+    pub organization_subject_id: String,
     pub operator_id: i64,
     pub operator_type: i32,
 }

@@ -6713,7 +6713,7 @@ async fn insert_seat_expansion_change_log(
     .bind(crate::entity_id::next_snowflake_i64())
     .bind(sdkwork_utils_rust::uuid())
     .bind(command.subject.tenant_id.to_string())
-    .bind(command.subject.organization_id.to_string())
+    .bind(&expansion.organization_subject_id)
     .bind(subscription_id)
     .bind(command.subject.user_id.to_string())
     .bind(command.subject.user_id.to_string())
@@ -12336,7 +12336,6 @@ async fn grant_admin_team_subscription(
         &mut tx,
         &command,
         &organization_id,
-        numeric_organization_id,
         &subscription_id,
         owner_user_id,
         &audit_action,
@@ -12426,7 +12425,15 @@ async fn resolve_organization_owner_user_id(
 }
 
 fn parse_membership_numeric_organization_scope(value: &str) -> i64 {
-    value.trim().parse::<i64>().unwrap_or(0).max(0)
+    // The verified organization subject may be a string-plane IAM id
+    // (`iamorg-<uuid>`). Project it through the canonical organization scope
+    // mapping instead of parsing the raw text: a raw parse silently turns every
+    // enterprise organization into the tenant sentinel `0`, which loses the
+    // organization scope of the grant and its audit row.
+    sdkwork_utils_rust::organization_scope_id(Some(value))
+        .and_then(|mapped| i64::try_from(mapped).ok())
+        .unwrap_or(0)
+        .max(0)
 }
 
 /// Writes the operator grant to the subscription change log.
@@ -12439,7 +12446,6 @@ async fn insert_admin_team_grant_change_log(
     tx: &mut Transaction<'_, Postgres>,
     command: &AdminGrantTeamSubscriptionCommand,
     organization_id: &str,
-    numeric_organization_id: i64,
     subscription_id: &str,
     owner_user_id: i64,
     action: &str,
@@ -12459,7 +12465,10 @@ async fn insert_admin_team_grant_change_log(
         "grantNote": command.reason.as_deref().unwrap_or("").trim(),
     });
     let tenant_text = command.subject.tenant_id.to_string();
-    let organization_text = numeric_organization_id.to_string();
+    // Team audit rows are read by the raw organization subject the team
+    // surface carries (`iamorg-<uuid>`). The numeric projection is a separate
+    // scope-plane identifier and must never replace it in this row.
+    let organization_text = organization_id.trim().to_owned();
     let owner_text = owner_user_id.to_string();
     let operator_text = command.subject.operator_id.to_string();
     sqlx::query(
@@ -14884,6 +14893,7 @@ mod tests {
             subject: AdminMembershipSubject {
                 tenant_id: 100001,
                 organization_id: 0,
+                organization_subject_id: String::new(),
                 operator_id: 7,
                 operator_type: 1,
             },
@@ -14946,5 +14956,17 @@ mod tests {
         )
         .is_err());
         assert!(validate_admin_package_seat_credit_mutation(&mutation(None, None), "team").is_ok());
+    }
+
+    #[test]
+    fn admin_team_grant_projects_string_plane_organization_subject_to_numeric_scope() {
+        let organization = "iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249";
+        assert_eq!(
+            parse_membership_numeric_organization_scope(organization),
+            2904049576270590581
+        );
+        assert_eq!(parse_membership_numeric_organization_scope("200001"), 200001);
+        assert_eq!(parse_membership_numeric_organization_scope("0"), 0);
+        assert_eq!(parse_membership_numeric_organization_scope("  "), 0);
     }
 }

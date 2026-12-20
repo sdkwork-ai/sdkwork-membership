@@ -23,6 +23,7 @@ fn subject() -> AdminMembershipSubject {
     AdminMembershipSubject {
         tenant_id: 100_001,
         organization_id: 0,
+        organization_subject_id: String::new(),
         operator_id: 1,
         operator_type: 1,
     }

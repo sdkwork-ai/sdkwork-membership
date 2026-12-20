@@ -34,7 +34,9 @@ use sqlx::{postgres::PgConnectOptions, PgPool};
 static SCHEMA_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 const TENANT: i64 = 9_300_001;
-const ORGANIZATION: &str = "930003";
+// String-plane IAM organization subject: team rows and their audit trail key
+// on this raw value, while the numeric scope is derived by canonical mapping.
+const ORGANIZATION: &str = "iamorg-930003-team-grant";
 const OWNER_USER: i64 = 42;
 const OPERATOR_USER: i64 = 1;
 const PACKAGE_EXTERNAL_ID: i64 = 1001;
@@ -238,6 +240,7 @@ fn operator() -> AdminMembershipSubject {
     AdminMembershipSubject {
         tenant_id: TENANT,
         organization_id: 0,
+        organization_subject_id: String::new(),
         operator_id: OPERATOR_USER,
         operator_type: 1,
     }
@@ -332,8 +335,8 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
         "an operator grant uses the same paid lifecycle (standard grace window)"
     );
 
-    let audit: (String, String, String) = sqlx::query_as(
-        "SELECT action, reason, COALESCE(metadata ->> 'mode', '')
+    let audit: (String, String, String, String) = sqlx::query_as(
+        "SELECT action, reason, COALESCE(metadata ->> 'mode', ''), organization_id
          FROM membership_change_log
          WHERE subscription_id = $1
          ORDER BY created_at DESC
@@ -346,6 +349,10 @@ async fn operator_grant_opens_extends_and_expires_a_team_subscription() {
     assert_eq!(audit.0, "activate");
     assert_eq!(audit.1, "admin_team_subscription_grant");
     assert_eq!(audit.2, "admin_team_grant");
+    assert_eq!(
+        audit.3, ORGANIZATION,
+        "the grant audit row keeps the raw organization subject"
+    );
 
     // 2. The same request id is a replay, not a second subscription.
     let replayed = store

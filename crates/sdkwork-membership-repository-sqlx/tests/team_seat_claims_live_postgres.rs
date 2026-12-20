@@ -705,6 +705,7 @@ async fn auto_policy_allocates_deterministically_and_unmet_is_read_only() {
             subject: AdminMembershipSubject {
                 tenant_id: TENANT.parse().expect("tenant id"),
                 organization_id: 0,
+                organization_subject_id: String::new(),
                 operator_id: USER.parse().expect("operator id"),
                 operator_type: 1,
             },
@@ -2294,6 +2295,7 @@ async fn account_service_unavailability_blocks_new_occupancy_and_recovery_allows
             subject: AdminMembershipSubject {
                 tenant_id: TENANT.parse().expect("tenant id"),
                 organization_id: 0,
+                organization_subject_id: String::new(),
                 operator_id: USER.parse().expect("operator id"),
                 operator_type: 1,
             },

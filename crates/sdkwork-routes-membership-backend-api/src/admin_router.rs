@@ -1405,9 +1405,17 @@ fn admin_membership_subject_from_context(
     ctx: &WebRequestContext,
 ) -> Result<AdminMembershipSubject, ApiProblem> {
     let subject = numeric_runtime_subject_from_context(ctx).map_err(ApiProblem::unauthorized)?;
+    let organization_subject_id = ctx
+        .principal()
+        .and_then(|principal| principal.organization_id())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "0")
+        .unwrap_or_default()
+        .to_owned();
     Ok(AdminMembershipSubject {
         tenant_id: subject.tenant_id,
         organization_id: subject.organization_id,
+        organization_subject_id,
         operator_id: subject.user_id,
         operator_type: DEFAULT_OPERATOR_TYPE,
     })
@@ -2128,7 +2136,7 @@ fn resolve_admin_organization_target(
     requested: Option<&str>,
 ) -> Result<String, ApiProblem> {
     if subject.organization_id > 0 {
-        let own = subject.organization_id.to_string();
+        let own = admin_organization_subject_id(subject);
         if let Some(target) = requested.map(str::trim).filter(|value| !value.is_empty()) {
             if target != own {
                 return Err(ApiProblem::forbidden(
@@ -2149,7 +2157,7 @@ fn resolve_admin_organization_filter(
     requested: Option<&str>,
 ) -> Result<Option<String>, ApiProblem> {
     if subject.organization_id > 0 {
-        let own = subject.organization_id.to_string();
+        let own = admin_organization_subject_id(subject);
         if let Some(target) = requested.map(str::trim).filter(|value| !value.is_empty()) {
             if target != own {
                 return Err(ApiProblem::forbidden(
@@ -2163,6 +2171,22 @@ fn resolve_admin_organization_filter(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned))
+}
+
+/// The organization id team-seat rows and IAM authorization key on.
+///
+/// An organization login is identified by the raw server-resolved subject
+/// (`iamorg-<uuid>` for string-plane organizations). The numeric
+/// `organization_id` field is only its scope projection and must never be used
+/// as the team resource id. Numeric-only test/legacy subjects fall back to the
+/// numeric value when no raw subject was captured.
+fn admin_organization_subject_id(subject: &AdminMembershipSubject) -> String {
+    let raw = subject.organization_subject_id.trim();
+    if raw.is_empty() {
+        subject.organization_id.to_string()
+    } else {
+        raw.to_owned()
+    }
 }
 
 fn normalize_seat_policy(value: Option<&str>) -> Result<String, ApiProblem> {
@@ -3079,6 +3103,7 @@ mod tests {
         let organization_session = AdminMembershipSubject {
             tenant_id: 100001,
             organization_id: 17,
+            organization_subject_id: "17".to_owned(),
             operator_id: 9001,
             operator_type: DEFAULT_OPERATOR_TYPE,
         };
@@ -3108,6 +3133,7 @@ mod tests {
         let tenant_session = AdminMembershipSubject {
             tenant_id: 100001,
             organization_id: 0,
+            organization_subject_id: String::new(),
             operator_id: 9001,
             operator_type: DEFAULT_OPERATOR_TYPE,
         };
@@ -3121,6 +3147,45 @@ mod tests {
             None,
             resolve_admin_organization_filter(&tenant_session, None)
                 .expect("tenant ops may omit the list filter")
+        );
+    }
+
+    #[test]
+    fn organization_login_uses_the_raw_iam_organization_subject_for_team_seats() {
+        let organization_subject = "iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249";
+        let organization_session = AdminMembershipSubject {
+            tenant_id: 100001,
+            organization_id: 2904049576270590581,
+            organization_subject_id: organization_subject.to_owned(),
+            operator_id: 9001,
+            operator_type: DEFAULT_OPERATOR_TYPE,
+        };
+        assert_eq!(
+            organization_subject,
+            resolve_admin_organization_target(&organization_session, None)
+                .expect("omitted target resolves to the raw organization subject")
+        );
+        assert_eq!(
+            organization_subject,
+            resolve_admin_organization_target(&organization_session, Some(organization_subject))
+                .expect("matching raw organization subject")
+        );
+        assert!(
+            resolve_admin_organization_target(
+                &organization_session,
+                Some("2904049576270590581")
+            )
+            .is_err(),
+            "the numeric projection is not an organization resource id"
+        );
+        assert_eq!(
+            Some(organization_subject.to_owned()),
+            resolve_admin_organization_filter(&organization_session, None)
+                .expect("organization list filter is pinned to the raw subject")
+        );
+        assert!(
+            resolve_admin_organization_filter(&organization_session, Some("2904049576270590581"))
+                .is_err()
         );
     }
 
