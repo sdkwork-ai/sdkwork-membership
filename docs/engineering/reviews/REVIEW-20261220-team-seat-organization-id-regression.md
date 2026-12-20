@@ -80,6 +80,35 @@ The round-1/2 guarantees remain: team audit rows still store the raw subject.
   API `planId` is a plan rank and `packageId` is the int64 catalog `external_id`; both are
   documented DTO semantics, not crossed with the text storage primary keys.
 
+## Cross-module organization ID audit (login / IAM / admin)
+
+- **IAM login / register / session context**: IAM keeps `organization_id` as the raw opaque
+  string end to end (session claims, organization membership, admin queries); no numeric
+  conversion was found in IAM routes or repositories. Verification-code challenges use the
+  tenant-level organization `"0"`, and `parse_iam_sql_organization_id` is the canonical
+  projection used by numeric-SQL consumers (cloudrouter/models): numeric ids pass through,
+  `iamorg-…` maps deterministically, blanks/negatives are rejected.
+- **account**: `org_id_from_option` (27 organization-scope call sites across accounts, holds,
+  Token Bank lots, points, billing history and billing policies) used a strict `i64` parse
+  while the app/backend runtime subject carries the raw IAM organization. Fixed centrally
+  with `organization_scope_id`; `team_service_availability`'s direct parse now uses the same
+  helper. `sdkwork-account` commit `27cd1bd` (same change observed from the concurrent
+  session), account repository lib 20 passed.
+- **merchandise**: `WebRuntimeSubject.organization_id` passed the raw `iamorg-…` into
+  commands whose numeric scope is validated with `parse_id`. The web/app subject boundary now
+  projects through `organization_scope_id`; `sdkwork-merchandise` commit `062ff55`,
+  web-support lib 13 passed.
+- **cloudrouter / models / memory / llm / knowledgebase / deployments / image / aiot / cms /
+  forum / prompts / im / voice / mail / promotion / search**: numeric-scope bootstraps already
+  call `organization_scope_id` or receive `TrustedRequestSubject` via the IAM SQL projection;
+  checked. `audio`, `partner`, `documents` have numeric org models but no raw-principal
+  organization derivation (no change needed).
+- **enterprise-admin / account / cloudrouter / membership frontends**: no
+  `Number(organizationId)` / `parseInt(organizationId)` conversions; only string sentinel
+  comparisons (`"0"`). IAM enterprise seat console keeps all seat/user/org/department ids
+  as strings. Admin IAM role pages only compare `organizationId === "0"` for the platform
+  system-role sentinel.
+
 ## Surfaces rechecked with no conversion defect found
 
 - App membership team routes (`teamSubscription.*`, `teamSeats.*`, policies,
