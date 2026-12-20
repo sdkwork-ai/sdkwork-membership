@@ -118,6 +118,7 @@ pub(crate) async fn load_previous_subscription(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
     organization_subject_id: &str,
+    organization_scope: i64,
     membership_id: &str,
 ) -> AppMembershipResult<Option<String>> {
     let row = sqlx::query(
@@ -126,13 +127,14 @@ pub(crate) async fn load_previous_subscription(
         FROM membership_subscription ms
         WHERE ms.tenant_id = CAST($1 AS TEXT)
           AND ms.id = CAST($2 AS TEXT)
-          AND ms.organization_id = CAST($3 AS TEXT)
+          AND ms.organization_id IN (CAST($3 AS TEXT), CAST($4 AS TEXT))
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(membership_id)
     .bind(organization_subject_id)
+    .bind(organization_scope)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {

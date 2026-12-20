@@ -6011,7 +6011,7 @@ async fn load_purchase_outcome_by_idempotency(
             ms.status AS subscription_status
         FROM membership_subscription ms
         WHERE ms.tenant_id = CAST($1 AS TEXT)
-          AND ms.organization_id = CAST($2 AS TEXT)
+          AND ms.organization_id IN (CAST($2 AS TEXT), CAST($5 AS TEXT))
           AND ms.owner_user_id = CAST($3 AS TEXT)
           AND ms.idempotency_key = $4
         ORDER BY ms.created_at DESC
@@ -6022,6 +6022,7 @@ async fn load_purchase_outcome_by_idempotency(
     .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.idempotency_key)
+    .bind(command.subject.organization_id.to_string())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {
@@ -6164,6 +6165,7 @@ async fn fulfill_paid_purchase_by_order(
             &mut tx,
             command.subject.tenant_id,
             &fulfillment_organization_text,
+            command.subject.organization_id,
             &purchase.membership_uuid,
         )
         .await?
@@ -6188,7 +6190,7 @@ async fn fulfill_paid_purchase_by_order(
               ON ms.tenant_id = mp.tenant_id
              AND ms.id = mp.subscription_id
             WHERE ms.tenant_id = CAST($1 AS TEXT)
-              AND ms.organization_id = CAST($2 AS TEXT)
+              AND ms.organization_id IN (CAST($2 AS TEXT), CAST($5 AS TEXT))
               AND ms.owner_user_id = CAST($3 AS TEXT)
               AND mp.source_order_id = $4
         )
@@ -6198,6 +6200,7 @@ async fn fulfill_paid_purchase_by_order(
     .bind(&fulfillment_organization_text)
     .bind(command.subject.user_id)
     .bind(command.order_id.trim())
+    .bind(command.subject.organization_id.to_string())
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| store_error("failed to inspect paid membership reservation", error))?;
@@ -6786,7 +6789,7 @@ async fn activate_membership_purchase(
           ON ms.tenant_id = mp.tenant_id
          AND ms.id = mp.subscription_id
         WHERE ms.tenant_id = CAST($1 AS TEXT)
-          AND ms.organization_id = CAST($2 AS TEXT)
+          AND ms.organization_id IN (CAST($2 AS TEXT), CAST($5 AS TEXT))
           AND ms.owner_user_id = CAST($3 AS TEXT)
           AND mp.source_order_id = $4
         ORDER BY mp.created_at DESC
@@ -6797,6 +6800,7 @@ async fn activate_membership_purchase(
     .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.order_id)
+    .bind(command.subject.organization_id.to_string())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {
@@ -7586,7 +7590,7 @@ async fn load_fulfillment_outcome_by_idempotency(
           ON ms.tenant_id = mp.tenant_id
          AND ms.id = mp.subscription_id
         WHERE ms.tenant_id = CAST($1 AS TEXT)
-          AND ms.organization_id = CAST($2 AS TEXT)
+          AND ms.organization_id IN (CAST($2 AS TEXT), CAST($5 AS TEXT))
           AND ms.owner_user_id = CAST($3 AS TEXT)
           AND mp.source_order_id = $4
           AND mp.status = 'active'
@@ -7599,6 +7603,7 @@ async fn load_fulfillment_outcome_by_idempotency(
     .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.order_id)
+    .bind(command.subject.organization_id.to_string())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {

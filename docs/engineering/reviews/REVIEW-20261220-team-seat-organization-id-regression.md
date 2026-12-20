@@ -30,6 +30,43 @@ membership adapter collapsed every account error into a stable but misleading
 | 8 | `routes-membership-app-api/router.rs` `build_submit_purchase_command` | The app purchase reservation always set `organization_subject_id: None`, so a team purchase through the membership app stored the numeric organization scope instead of the raw `iamorg-…` subject. | Pass the raw verified principal organization subject into the purchase command. |
 | 9 | `sdkwork-community` `sdkwork-community-commerce-membership-embedded` | Embedded service subject used `scope.organization_id().parse::<i64>()`, dropping string-plane organization ids to the configured fallback; the `AdminMembershipSubject` field addition needed the same raw/number pairing. | Project with canonical `organization_scope_id`, keep raw `organization_subject_id`, and clone the now non-`Copy` subject in `service_subject()`. |
 
+## Round 3: personal-plan safety of the raw organization subject
+
+The round-2 queries initially matched only the effective (raw) organization text. A personal
+purchase placed from an organization-scoped session also carries a raw `organization_subject_id`
+in its order, while personal `membership_subscription` rows keep the numeric organization scope.
+Restricting to the raw value would have broken personal fulfillment/replay in that session.
+
+The activation, reservation-exists, replay/idempotency and previous-subscription queries now
+match both representations (`organization_id IN (raw, numeric)`) with the token predicates kept
+intact. Team rows match their raw `iamorg-…`, personal/legacy rows match their numeric scope.
+The round-1/2 guarantees remain: team audit rows still store the raw subject.
+
+## Operation coverage checklist
+
+- App API (24 operations): `teamSubscription.retrieve|bind|shrink`, `teamSeats.list|create|retrieve|delete|allocate|reconcile|login|export|bulkRelease|policy.update`,
+  `teamSeatPolicies.list|create|update|delete`, `teamSeatUnmetCandidates.list`,
+  `teamSeatBlacklist.list|create|delete`, `teamSeatAudit.list`,
+  `teamSeatPolicyDisposition.delete`, `teamSeatOverview.retrieve`.
+  All resolve the team scope from the raw verified principal organization and pass it as text.
+- Backend API (24 operations): `teamSubscriptions.list|grant|shrink`,
+  `teamSeats.list|create|retrieve|delete|allocate|reconcile|login|export|bulkRelease|policy.update`,
+  `teamSeatPolicies.list|create|update|delete`, `teamSeatUnmetCandidates.list`,
+  `teamSeatBlacklist.list|create|delete`, `teamSeatAudit.list`,
+  `teamSeatPolicyDisposition.delete`, `teamSeatOverview.retrieve`.
+  Tenant operators must pass the explicit raw target; organization logins use their raw
+  `organization_subject_id` (fixed in round 1) instead of the numeric projection.
+- Order app API (2 operations): team checkout `POST /app/v3/api/memberships/orders`
+  and `POST /app/v3/api/memberships/orders/seat_shrink`. Both use the raw session organization
+  and the membership integration projects only the numeric subject while carrying the raw subject.
+- Enterprise-admin PC team service + shared membership-pc-subscription team UI: organization,
+  user, subscription, policy and department ids travel as strings; only catalog package id
+  (int64 `external_id`) and seat/rank counters are numeric. `seatAccess` blocks unknown/unavailable
+  service availability.
+- IAM enterprise seat console service: `seatId`, `userId`, `organizationId`, `departmentId`,
+  `policyId`, `orderId`, `tenantId` are all strings with no numeric conversion; backend IAM
+  seat admin has no organization/department i64 parse.
+
 ### ID-shape checks from production data
 
 - `iam_organization.id`: 5 of 6 active organizations are `iamorg-<uuid>`.
