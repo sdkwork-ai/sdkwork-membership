@@ -79,11 +79,24 @@ impl EnterpriseServiceAvailabilityPort for AccountEnterpriseServiceAvailability 
         query: EnterpriseServiceAvailabilityQuery,
     ) -> EnterpriseServiceAvailabilityFuture<'a> {
         Box::pin(async move {
+            // Membership persists the service-resolved organization subject as
+            // text (`iamorg-<uuid>` or a snowflake id). The account domain keys
+            // every organization-scoped row by the positive numeric scope the
+            // canonical projection assigns to that subject; passing the raw
+            // string makes the account availability read fail validation and
+            // turns every seat allocation into a fake "unavailable" outcome.
+            let Some(organization_scope_id) =
+                sdkwork_utils_rust::organization_scope_id(Some(query.organization_id.as_str()))
+            else {
+                return Ok(EnterpriseServiceAvailability::Unavailable {
+                    reason: "account_service_availability_unavailable".to_owned(),
+                });
+            };
             match self
                 .account
                 .team_service_availability(AccountTeamServiceAvailabilityQuery {
                     tenant_id: query.tenant_id,
-                    organization_id: query.organization_id,
+                    organization_id: organization_scope_id.to_string(),
                 })
                 .await
             {
@@ -236,6 +249,71 @@ mod tests {
                 .expect_err("unavailable must refuse new occupancy");
             assert!(error.message().starts_with("enterprise_service_unavailable:"));
         }
+    }
+
+    #[derive(Debug)]
+    struct RecordingAccount {
+        recorded_organization_id: std::sync::Mutex<Option<String>>,
+    }
+
+    impl AccountTeamServiceAvailabilityPort for RecordingAccount {
+        fn team_service_availability<'a>(
+            &'a self,
+            query: AccountTeamServiceAvailabilityQuery,
+        ) -> sdkwork_account_service::TeamServiceAvailabilityFuture<'a> {
+            *self.recorded_organization_id.lock().expect("lock") =
+                Some(query.organization_id);
+            Box::pin(async move {
+                Ok(AccountTeamServiceAvailability::CreditsAvailable {
+                    usable_points: 1,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn adapter_projects_the_text_plane_organization_id_to_its_numeric_scope() {
+        let organization_id = "iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249";
+        let account = Arc::new(RecordingAccount {
+            recorded_organization_id: std::sync::Mutex::new(None),
+        });
+        let adapter = AccountEnterpriseServiceAvailability::new(account.clone());
+
+        let available = adapter
+            .check_team_service_availability(EnterpriseServiceAvailabilityQuery {
+                tenant_id: "100001".to_owned(),
+                organization_id: organization_id.to_owned(),
+            })
+            .await
+            .expect("the adapter must accept the membership organization subject");
+
+        assert!(available.is_available(), "a funded numeric scope is available");
+        assert_eq!(
+            account.recorded_organization_id.lock().expect("lock").as_deref(),
+            Some("2904049576270590581"),
+            "account receives the canonical numeric scope, never the raw iamorg- id"
+        );
+    }
+
+    #[tokio::test]
+    async fn adapter_keeps_numeric_organization_ids_unchanged() {
+        let account = Arc::new(RecordingAccount {
+            recorded_organization_id: std::sync::Mutex::new(None),
+        });
+        let adapter = AccountEnterpriseServiceAvailability::new(account.clone());
+
+        adapter
+            .check_team_service_availability(EnterpriseServiceAvailabilityQuery {
+                tenant_id: "100001".to_owned(),
+                organization_id: "200001".to_owned(),
+            })
+            .await
+            .expect("numeric organization scope");
+
+        assert_eq!(
+            account.recorded_organization_id.lock().expect("lock").as_deref(),
+            Some("200001")
+        );
     }
 
     #[test]
