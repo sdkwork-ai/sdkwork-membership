@@ -155,7 +155,7 @@ export function SdkworkTeamSeatDirectory({
   const seatsFullCopy = formatSdkworkTeamCopy(
     copy(
       "token_plan.team.seat_capacity_exceeded",
-      "{{seats}} 个坐席已全部分配，请先购买更多坐席再分配。",
+      "{{seats}} 个席位已全部分配，请先购买更多席位再分配。",
     ),
     { seats: String(overview.seatsPurchased) },
   );
@@ -222,11 +222,11 @@ export function SdkworkTeamSeatDirectory({
             ? formatSdkworkTeamCopy(
               copy(
                 "token_plan.team.reconcile_success",
-                "已回收 {{revoked}} 个已离职成员的坐席。",
+                "已回收 {{revoked}} 个已离职成员的席位。",
               ),
               { revoked: String(result.revokedCount) },
             )
-            : copy("token_plan.team.reconcile_none", "所有坐席均与组织有效成员一致。"),
+            : copy("token_plan.team.reconcile_none", "所有席位均与组织有效成员一致。"),
           "success",
         );
       })
@@ -248,12 +248,12 @@ export function SdkworkTeamSeatDirectory({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold tracking-tight text-slate-950 dark:text-white">
-            {copy("token_plan.team.seat_management_title", "坐席分配")}
+            {copy("token_plan.team.seat_management_title", "席位分配")}
           </h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
             {copy(
               "token_plan.team.seat_management_desc",
-              "每位成员最多持有一个坐席，回收后坐席可分配给其他成员。",
+              "每位成员最多持有一个席位，回收后席位可分配给其他成员。",
             )}
           </p>
         </div>
@@ -272,7 +272,7 @@ export function SdkworkTeamSeatDirectory({
               <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
               {isReconciling
                 ? copy("token_plan.team.reconcile_saving", "校准中…")
-                : copy("token_plan.team.reconcile_seats", "校准坐席")}
+                : copy("token_plan.team.reconcile_seats", "校准席位")}
             </Button>
           ) : null}
           <div className="relative w-full sm:w-64">
@@ -355,11 +355,11 @@ export function SdkworkTeamSeatDirectory({
                     {copy("token_plan.team.role", "角色")}
                   </th>
                   <th className="px-2 py-2.5 font-semibold" scope="col">
-                    {copy("token_plan.team.seat_no", "坐席")}
+                    {copy("token_plan.team.seat_no", "席位")}
                   </th>
                   {canManageSeats ? (
                     <th className="px-2 py-2.5 text-right font-semibold" scope="col">
-                      {copy("token_plan.team.manage_seats", "管理坐席")}
+                      {copy("token_plan.team.manage_seats", "管理席位")}
                     </th>
                   ) : null}
                 </tr>
@@ -430,7 +430,7 @@ export function SdkworkTeamSeatDirectory({
                                 variant="secondary"
                               >
                                 <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
-                                {copy("token_plan.team.assign_seat", "分配坐席")}
+                                {copy("token_plan.team.assign_seat", "分配席位")}
                               </Button>
                             )}
                           </div>
@@ -487,13 +487,13 @@ export function SdkworkTeamSeatDirectory({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert aria-hidden="true" className="h-4 w-4 text-amber-500" />
-              {copy("token_plan.team.confirm_revoke_title", "确认回收该坐席？")}
+              {copy("token_plan.team.confirm_revoke_title", "确认回收该席位？")}
             </DialogTitle>
             <DialogDescription>
               {formatSdkworkTeamCopy(
                 copy(
                   "token_plan.team.confirm_revoke_desc",
-                  "{{name}} 将失去订阅权益，直到重新分配坐席。",
+                  "{{name}} 将失去订阅权益，直到重新分配席位。",
                 ),
                 { name: revokeTarget?.name ?? "" },
               )}
@@ -516,7 +516,7 @@ export function SdkworkTeamSeatDirectory({
               type="button"
               variant="danger"
             >
-              {copy("token_plan.team.confirm_revoke_action", "回收坐席")}
+              {copy("token_plan.team.confirm_revoke_action", "回收席位")}
             </Button>
           </DialogFooter>
         </DialogContent>

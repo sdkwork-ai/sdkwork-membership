@@ -28,7 +28,7 @@ export function resolveTeamPlanErrorCopy(
   switch (reason) {
     case "seat_already_assigned":
       return {
-        fallback: "该成员已持有坐席。",
+        fallback: "该成员已持有席位。",
         key: "token_plan.team.error_already_assigned",
       };
     case "not_organization_member":
@@ -38,7 +38,7 @@ export function resolveTeamPlanErrorCopy(
       };
     case "seat_management_forbidden":
       return {
-        fallback: "仅组织所有者或管理员可以管理坐席。",
+        fallback: "仅组织所有者或管理员可以管理席位。",
         key: "token_plan.team.error_forbidden",
       };
     case "team_subscription_inactive":
@@ -48,17 +48,17 @@ export function resolveTeamPlanErrorCopy(
       };
     case "last_seat_owner_required":
       return {
-        fallback: "组织所有者需保留最后一个生效坐席，请先为其他成员分配坐席后再回收。",
+        fallback: "组织所有者需保留最后一个生效席位，请先为其他成员分配席位后再回收。",
         key: "token_plan.team.last_owner_required",
       };
     case "seat_assignment_not_found":
       return {
-        fallback: "该成员未持有坐席。",
+        fallback: "该成员未持有席位。",
         key: "token_plan.team.error_assignment_not_found",
       };
     case "seat_capacity_exceeded":
       return {
-        fallback: "{{seats}} 个坐席已全部分配，请先购买更多坐席再分配。",
+        fallback: "{{seats}} 个席位已全部分配，请先购买更多席位再分配。",
         key: "token_plan.team.seat_capacity_exceeded",
       };
     case "unauthenticated":
@@ -73,7 +73,7 @@ export function resolveTeamPlanErrorCopy(
       };
     case "team_subscription_unbound":
       return {
-        fallback: "团队订阅尚未绑定组织，请先完成组织绑定再管理坐席。",
+        fallback: "团队订阅尚未绑定组织，请先完成组织绑定再管理席位。",
         key: "token_plan.team.error_subscription_unbound",
       };
     case "team_subscription_already_unbound":

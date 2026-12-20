@@ -360,7 +360,7 @@ export function SdkworkTeamSubscriptionSurface({
     void port.bindOrganization(organizationId)
       .then(() => {
         onNotify(
-          copy("token_plan.team.bind_success", "团队订阅已绑定到组织，现在可以分配坐席了。"),
+          copy("token_plan.team.bind_success", "团队订阅已绑定到组织，现在可以分配席位了。"),
           "success",
         );
         return bootstrap();
@@ -584,8 +584,8 @@ export function SdkworkTeamSubscriptionSurface({
       }
       onNotify(
         checkout.mode === "expand"
-          ? copy("token_plan.team.add_seats_success", "坐席已增加到团队订阅，现在可以分配给成员。")
-          : copy("token_plan.team.checkout_success", "团队订阅已开通，现在可以为成员分配坐席。"),
+          ? copy("token_plan.team.add_seats_success", "席位已增加到团队订阅，现在可以分配给成员。")
+          : copy("token_plan.team.checkout_success", "团队订阅已开通，现在可以为成员分配席位。"),
         "success",
       );
       setCheckout(null);
@@ -647,7 +647,7 @@ export function SdkworkTeamSubscriptionSurface({
           organizations={organizationChoices}
           planSummary={`${pendingConfirmation.request.packageName} · ${copy(
             "token_plan.team.confirm_seats",
-            "{{seats}} 个坐席 / {{period}}",
+            "{{seats}} 个席位 / {{period}}",
           )
             .replace("{{seats}}", String(pendingConfirmation.request.seats))
             .replace("{{period}}", pendingConfirmation.request.periodLabel)}`}
@@ -768,11 +768,11 @@ export function SdkworkTeamSubscriptionSurface({
                   {isUnbound
                     ? copy(
                       "token_plan.team.unbound_hint",
-                      "团队订阅已购买成功。选择一个组织完成绑定后，即可把坐席分配给团队成员。",
+                      "团队订阅已购买成功。选择一个组织完成绑定后，即可把席位分配给团队成员。",
                     )
                     : copy(
                       "token_plan.team.subtitle",
-                      "一个组织、一张账单，坐席分配给团队成员。",
+                      "一个组织、一张账单，席位分配给团队成员。",
                     )}
                 </p>
               </div>

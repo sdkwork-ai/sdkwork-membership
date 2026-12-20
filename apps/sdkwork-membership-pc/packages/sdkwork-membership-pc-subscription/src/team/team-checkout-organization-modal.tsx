@@ -15,7 +15,7 @@ export type SdkworkTeamCheckoutOrganizationDecision =
 export interface SdkworkTeamCheckoutOrganizationModalProps {
   /** Organizations the buyer may bill this purchase to. */
   organizations: readonly SdkworkTeamOrganizationChoice[];
-  /** What the buyer is confirming, e.g. "团队专业版 · 5 个坐席". */
+  /** What the buyer is confirming, e.g. "团队专业版 · 5 个席位". */
   planSummary: string;
   /** Total amount shown before the order is created. */
   amountLabel: string;

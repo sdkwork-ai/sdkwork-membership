@@ -77,13 +77,13 @@ export function SdkworkTeamSubscriptionSummary({
   const tiles: ReadonlyArray<{ icon: typeof Users; label: string; value: number }> = [
     {
       icon: Users,
-      label: copy("token_plan.team.seats_purchased", "已购坐席"),
+      label: copy("token_plan.team.seats_purchased", "已购席位"),
       value: overview.seatsPurchased,
     },
     { icon: UserCheck, label: copy("token_plan.team.seats_used", "已分配"), value: overview.seatsUsed },
     {
       icon: TicketCheck,
-      label: copy("token_plan.team.seats_available", "可用坐席"),
+      label: copy("token_plan.team.seats_available", "可用席位"),
       value: overview.seatsAvailable,
     },
     {
@@ -93,7 +93,7 @@ export function SdkworkTeamSubscriptionSummary({
     },
     {
       icon: UserPlus,
-      label: copy("token_plan.team.unlicensed_members", "待分配坐席"),
+      label: copy("token_plan.team.unlicensed_members", "待分配席位"),
       value: composition.unlicensedMembers,
     },
   ];
@@ -130,7 +130,7 @@ export function SdkworkTeamSubscriptionSummary({
           </span>
           {onBuyMoreSeats ? (
             <Button onClick={onBuyMoreSeats} type="button" variant="secondary">
-              {copy("token_plan.team.buy_more_seats", "购买更多坐席")}
+              {copy("token_plan.team.buy_more_seats", "购买更多席位")}
             </Button>
           ) : null}
         </div>
@@ -193,7 +193,7 @@ export function SdkworkTeamSubscriptionSummary({
               {formatSdkworkTeamCopy(
                 copy(
                   "token_plan.team.over_seat_warning",
-                  "有 {{count}} 位组织成员尚未分配坐席。他们保留组织访问权限，但不享受订阅权益。",
+                  "有 {{count}} 位组织成员尚未分配席位。他们保留组织访问权限，但不享受订阅权益。",
                 ),
                 { count: String(composition.unlicensedMembers) },
               )}
@@ -201,7 +201,7 @@ export function SdkworkTeamSubscriptionSummary({
             <p className="mt-1 text-xs opacity-80">
               {copy(
                 "token_plan.team.over_seat_hint",
-                "可分配空闲坐席、回收成员坐席，或购买更多坐席。",
+                "可分配空闲席位、回收成员席位，或购买更多席位。",
               )}
             </p>
           </div>

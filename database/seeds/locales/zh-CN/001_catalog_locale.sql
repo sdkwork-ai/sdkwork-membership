@@ -122,11 +122,11 @@ UPDATE membership_package SET name = '超级版 - 单月购买', description = '
 -- ---------------------------------------------------------------------------
 -- Team (organization) plan family: per-seat subscriptions
 -- ---------------------------------------------------------------------------
-UPDATE membership_plan SET name = '团队基础版', description = '面向小型团队的组织空间，算力额度按坐席共享。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter';
+UPDATE membership_plan SET name = '团队基础版', description = '面向小型团队的组织空间，算力额度按席位共享。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter';
 UPDATE membership_plan SET name = '团队专业版', description = '更高共享额度、团队级智能体与快速通道，适合成长中的团队。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-growth';
 UPDATE membership_plan SET name = '团队旗舰版', description = '最高共享额度与专属通道，面向大型组织。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-scale';
 
-UPDATE membership_plan_version SET title = '团队基础版', description = '面向小型团队的组织空间，算力额度按坐席共享。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter-v1';
+UPDATE membership_plan_version SET title = '团队基础版', description = '面向小型团队的组织空间，算力额度按席位共享。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter-v1';
 UPDATE membership_plan_version SET title = '团队专业版', description = '更高共享额度、团队级智能体与快速通道，适合成长中的团队。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-growth-v1';
 UPDATE membership_plan_version SET title = '团队旗舰版', description = '最高共享额度与专属通道，面向大型组织。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-scale-v1';
 
@@ -138,18 +138,18 @@ UPDATE membership_package_group SET name = '连续包月', description = '9.9折
 UPDATE membership_package_group SET name = '连续包季', description = '9.8折', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-team-quarterly';
 UPDATE membership_package_group SET name = '单月购买', description = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-team-single';
 
-UPDATE membership_package SET name = '团队基础版 - 按月按坐席', description = '按坐席计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-monthly';
-UPDATE membership_package SET name = '团队基础版 - 按年按坐席', description = '按坐席计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-annual';
-UPDATE membership_package SET name = '团队专业版 - 按月按坐席', description = '按坐席计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-monthly';
-UPDATE membership_package SET name = '团队专业版 - 按年按坐席', description = '按坐席计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-annual';
-UPDATE membership_package SET name = '团队旗舰版 - 按月按坐席', description = '按坐席计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-monthly';
-UPDATE membership_package SET name = '团队旗舰版 - 按年按坐席', description = '按坐席计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-annual';
-UPDATE membership_package SET name = '团队基础版 - 按季按坐席', description = '按坐席计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-quarterly';
-UPDATE membership_package SET name = '团队专业版 - 按季按坐席', description = '按坐席计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-quarterly';
-UPDATE membership_package SET name = '团队旗舰版 - 按季按坐席', description = '按坐席计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-quarterly';
-UPDATE membership_package SET name = '团队基础版 - 按单月按坐席', description = '按坐席计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-single';
-UPDATE membership_package SET name = '团队专业版 - 按单月按坐席', description = '按坐席计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-single';
-UPDATE membership_package SET name = '团队旗舰版 - 按单月按坐席', description = '按坐席计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-single';
+UPDATE membership_package SET name = '团队基础版 - 按月按席位', description = '按席位计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-monthly';
+UPDATE membership_package SET name = '团队基础版 - 按年按席位', description = '按席位计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-annual';
+UPDATE membership_package SET name = '团队专业版 - 按月按席位', description = '按席位计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-monthly';
+UPDATE membership_package SET name = '团队专业版 - 按年按席位', description = '按席位计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-annual';
+UPDATE membership_package SET name = '团队旗舰版 - 按月按席位', description = '按席位计费，每月结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-monthly';
+UPDATE membership_package SET name = '团队旗舰版 - 按年按席位', description = '按席位计费，每年结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-annual';
+UPDATE membership_package SET name = '团队基础版 - 按季按席位', description = '按席位计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-quarterly';
+UPDATE membership_package SET name = '团队专业版 - 按季按席位', description = '按席位计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-quarterly';
+UPDATE membership_package SET name = '团队旗舰版 - 按季按席位', description = '按席位计费，每季度结算。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-quarterly';
+UPDATE membership_package SET name = '团队基础版 - 按单月按席位', description = '按席位计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-starter-single';
+UPDATE membership_package SET name = '团队专业版 - 按单月按席位', description = '按席位计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-growth-single';
+UPDATE membership_package SET name = '团队旗舰版 - 按单月按席位', description = '按席位计费，单月购买，不自动续费。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-team-scale-single';
 
 UPDATE membership_plan_benefit SET grant_quantity = '共享标准通道', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-starter-v1-benefit-queue';
 UPDATE membership_plan_benefit SET grant_quantity = '共享快速通道', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-team-growth-v1-benefit-queue';
@@ -171,10 +171,10 @@ UPDATE membership_qualification_definition SET name = '下一轮跟投资格', d
 UPDATE membership_qualification_definition SET name = '公司优先回购权', description = '公司对持有人的天使权益享有优先回购权，黄金与钻石天使会员享有。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_company_priority_repurchase';
 UPDATE membership_qualification_definition SET name = '跟投资格（历史）', description = '历史天使会员资格，已由下一轮跟投资格取代。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_co_invest_right';
 UPDATE membership_qualification_definition SET name = '领投资格（历史）', description = '历史天使会员资格，当前等级不再授予。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'angel_lead_invest_right';
-UPDATE membership_qualification_definition SET name = '企业工作台管理资格', description = '组织所有者可管理成员、坐席与账单联系人。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_workspace_admin';
+UPDATE membership_qualification_definition SET name = '企业工作台管理资格', description = '组织所有者可管理成员、席位与账单联系人。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_workspace_admin';
 UPDATE membership_qualification_definition SET name = '企业单点登录', description = '组织成员可通过企业身份提供商登录。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_sso';
 UPDATE membership_qualification_definition SET name = '企业发票资格', description = '组织采购支持合并开具企业发票。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_invoice';
-UPDATE membership_qualification_definition SET name = '审计日志导出', description = '组织管理员可导出订阅与坐席审计记录。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_audit_log';
+UPDATE membership_qualification_definition SET name = '审计日志导出', description = '组织管理员可导出订阅与席位审计记录。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_audit_log';
 UPDATE membership_qualification_definition SET name = '专属客户成功经理', description = '为组织账户配备专属客户成功经理与升级通道。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'enterprise_dedicated_support';
 
 UPDATE membership_benefit_definition SET name = '可退出轮次', description = '持有人可选择退出的融资轮次；退出是权利，不是强制赎回。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'angel_exit_round';

@@ -68,7 +68,7 @@ export function SdkworkTeamOrganizationBindPanel({
             {formatSdkworkTeamCopy(
               copy(
                 "token_plan.team.bind_subtitle",
-                "团队订阅已购买成功，共 {{seats}} 个坐席。选择一个组织完成绑定，之后即可分配坐席。",
+                "团队订阅已购买成功，共 {{seats}} 个席位。选择一个组织完成绑定，之后即可分配席位。",
               ),
               { seats: String(Math.max(1, seatsPurchased)) },
             )}

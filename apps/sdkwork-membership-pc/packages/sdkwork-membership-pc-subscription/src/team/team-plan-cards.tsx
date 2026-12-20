@@ -257,11 +257,11 @@ export function SdkworkTeamPlanCards({
         <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">
             {mode === "expand"
-              ? copy("token_plan.team.buy_more_seats", "购买更多坐席")
+              ? copy("token_plan.team.buy_more_seats", "购买更多席位")
               : copy("token_plan.team.title", "团队订阅")}
           </h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
-            {copy("token_plan.team.subtitle", "一个组织、一张账单，坐席分配给团队成员。")}
+            {copy("token_plan.team.subtitle", "一个组织、一张账单，席位分配给团队成员。")}
           </p>
         </div>
 
@@ -433,7 +433,7 @@ export function SdkworkTeamPlanCards({
                     {unitPrice}
                   </span>
                   <span className="text-sm text-slate-500 dark:text-slate-400">
-                    {copy("token_plan.team.per_seat", "/ 坐席")}
+                    {copy("token_plan.team.per_seat", "/ 席位")}
                     {periodLabel}
                   </span>
                   {originalPrice ? (
@@ -447,7 +447,7 @@ export function SdkworkTeamPlanCards({
                   <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                     <Ticket aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                     {formatSdkworkTeamCopy(
-                      copy("token_plan.team.points_included", "每坐席 {{points}} 会员积分/{{period}}"),
+                      copy("token_plan.team.points_included", "每席位 {{points}} 会员积分/{{period}}"),
                       {
                         period: resolveCyclePointsPeriodLabel(activeOption),
                         points: Number(activePackage.seatPointsAmount).toLocaleString("en-US"),
@@ -463,18 +463,18 @@ export function SdkworkTeamPlanCards({
                       htmlFor={`team-seat-input-${group.planId}`}
                     >
                       {isExpanding
-                        ? copy("token_plan.team.seat_label_add", "增加的坐席数")
-                        : copy("token_plan.team.seat_label", "坐席数")}
+                        ? copy("token_plan.team.seat_label_add", "增加的席位数")
+                        : copy("token_plan.team.seat_label", "席位数")}
                     </label>
                     <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                       <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
-                      {copy("token_plan.team.seat_unit", "个坐席")}
+                      {copy("token_plan.team.seat_unit", "个席位")}
                     </span>
                   </div>
 
                   <div className="flex items-stretch gap-2">
                     <button
-                      aria-label={`${copy("token_plan.team.seat_label", "坐席数")} −`}
+                      aria-label={`${copy("token_plan.team.seat_label", "席位数")} −`}
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
                       disabled={seats <= bounds.min || isPurchasing || planLocked}
                       onClick={() => { stepSeat(group.planId, seats - 1, bounds) }}
@@ -500,7 +500,7 @@ export function SdkworkTeamPlanCards({
                       value={draft}
                     />
                     <button
-                      aria-label={`${copy("token_plan.team.seat_label", "坐席数")} +`}
+                      aria-label={`${copy("token_plan.team.seat_label", "席位数")} +`}
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
                       disabled={seats >= bounds.max || isPurchasing || planLocked}
                       onClick={() => { stepSeat(group.planId, seats + 1, bounds) }}
@@ -517,13 +517,13 @@ export function SdkworkTeamPlanCards({
                   >
                     {parsedSeats < bounds.min
                       ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个坐席。"),
+                        copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
                         { min: String(bounds.min) },
                       )
                       : null}
                     {parsedSeats > bounds.max
                       ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.seat_max_hint", "最多 {{max}} 个坐席。"),
+                        copy("token_plan.team.seat_max_hint", "最多 {{max}} 个席位。"),
                         { max: String(bounds.max) },
                       )
                       : null}
@@ -548,7 +548,7 @@ export function SdkworkTeamPlanCards({
                       )
                       : copy(
                         "token_plan.team.add_seats_hint",
-                        "新增坐席立即生效，按当前订阅周期内的坐席单价计费；订阅周期保持不变。",
+                        "新增席位立即生效，按当前订阅周期内的席位单价计费；订阅周期保持不变。",
                       )}
                   </p>
                 ) : null}
@@ -563,7 +563,7 @@ export function SdkworkTeamPlanCards({
                       packageId: activePackage.id,
                       packageName: activePackage.name,
                       periodLabel: `${formatSdkworkTeamCopy(
-                        copy("token_plan.team.checkout_seats", "{{seats}} 个坐席"),
+                        copy("token_plan.team.checkout_seats", "{{seats}} 个席位"),
                         { seats: String(seats) },
                       )} · ${periodLabel}`,
                       seats,
@@ -584,11 +584,11 @@ export function SdkworkTeamPlanCards({
                     ? copy("token_plan.team.sign_in_to_subscribe", "登录后订阅")
                     : isExpanding
                       ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.add_seats", "增加 {{seats}} 个坐席"),
+                        copy("token_plan.team.add_seats", "增加 {{seats}} 个席位"),
                         { seats: String(seats) },
                       )
                       : formatSdkworkTeamCopy(
-                        copy("token_plan.team.buy_seats", "订阅 {{seats}} 个坐席"),
+                        copy("token_plan.team.buy_seats", "订阅 {{seats}} 个席位"),
                         { seats: String(seats) },
                       )}
                 </Button>

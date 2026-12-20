@@ -20,7 +20,7 @@ const CHECKOUT_MODAL = (_props: SdkworkSubscriptionCatalogCheckoutModalProps) =>
 const TEAM_PACKAGES: readonly SdkworkTeamPackage[] = [
   {
     id: "611",
-    name: "团队基础版 - 按月按坐席",
+    name: "团队基础版 - 按月按席位",
     packageGroupId: "602",
     planId: "plan-team-starter",
     planName: "团队基础版",
@@ -36,7 +36,7 @@ const TEAM_PACKAGES: readonly SdkworkTeamPackage[] = [
   },
   {
     id: "612",
-    name: "团队基础版 - 按年按坐席",
+    name: "团队基础版 - 按年按席位",
     packageGroupId: "601",
     planId: "plan-team-starter",
     planName: "团队基础版",
@@ -52,7 +52,7 @@ const TEAM_PACKAGES: readonly SdkworkTeamPackage[] = [
   },
   {
     id: "617",
-    name: "团队基础版 - 按季按坐席",
+    name: "团队基础版 - 按季按席位",
     packageGroupId: "603",
     planId: "plan-team-starter",
     planName: "团队基础版",
@@ -68,7 +68,7 @@ const TEAM_PACKAGES: readonly SdkworkTeamPackage[] = [
   },
   {
     id: "620",
-    name: "团队基础版 - 按单月按坐席",
+    name: "团队基础版 - 按单月按席位",
     packageGroupId: "604",
     planId: "plan-team-starter",
     planName: "团队基础版",
@@ -223,7 +223,7 @@ describe("team plan cards four billing options", () => {
     await waitFor(() => {
       expect(screen.getAllByText("¥2,997").length).toBeGreaterThan(0);
     });
-    fireEvent.click(screen.getByRole("button", { name: /订阅 3 个坐席/u }));
+    fireEvent.click(screen.getByRole("button", { name: /订阅 3 个席位/u }));
 
     await waitFor(() => {
       expect(onBuy).toHaveBeenCalled();
@@ -262,7 +262,7 @@ describe("team plan cards four billing options", () => {
     renderCards(createPort(TEAM_GROUPS));
 
     await waitFor(() => {
-      expect(screen.getByText("每坐席 5,000 会员积分/年")).toBeInTheDocument();
+      expect(screen.getByText("每席位 5,000 会员积分/年")).toBeInTheDocument();
     });
 
     for (const [groupKey, period] of [
@@ -276,7 +276,7 @@ describe("team plan cards four billing options", () => {
           .find((button) => button.getAttribute("data-team-cycle-tab") === groupKey)!,
       );
       await waitFor(() => {
-        expect(screen.getByText(`每坐席 5,000 会员积分/${period}`)).toBeInTheDocument();
+        expect(screen.getByText(`每席位 5,000 会员积分/${period}`)).toBeInTheDocument();
       });
     }
   });

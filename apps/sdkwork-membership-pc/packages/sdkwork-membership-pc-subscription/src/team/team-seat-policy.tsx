@@ -31,7 +31,7 @@ const POLICY_OPTIONS: ReadonlyArray<{
   value: "strict";
 }> = [
   {
-    descriptionFallback: "超出已购坐席时阻止分配，并提示升级购买。",
+    descriptionFallback: "超出已购席位时阻止分配，并提示升级购买。",
     descriptionKey: "token_plan.team.policy_strict_hint",
     icon: ShieldCheck,
     labelFallback: "严格容量",
@@ -74,7 +74,7 @@ export function SdkworkTeamSeatPolicyPanel({
         // Re-render from the returned overview instead of an optimistic patch.
         setAutoAssignSeat(nextOverview.autoAssignSeat);
         onUpdated(nextOverview);
-        onNotify(copy("token_plan.team.policy_saved", "坐席策略已更新。"), "success");
+        onNotify(copy("token_plan.team.policy_saved", "席位策略已更新。"), "success");
       })
       .catch((error: unknown) => {
         setSaveError(normalizeSdkworkTeamError(error));
@@ -98,13 +98,13 @@ export function SdkworkTeamSeatPolicyPanel({
             ? formatSdkworkTeamCopy(
                 copy(
                   "token_plan.team.allocate_success",
-                  "已为 {{count}} 位成员分配空闲坐席。",
+                  "已为 {{count}} 位成员分配空闲席位。",
                 ),
                 { count: String(granted.length) },
               )
             : copy(
                 "token_plan.team.allocate_none",
-                "当前没有可分配的空闲坐席。",
+                "当前没有可分配的空闲席位。",
               ),
           "success",
         );
@@ -129,12 +129,12 @@ export function SdkworkTeamSeatPolicyPanel({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold tracking-tight text-slate-950 dark:text-white">
-            {copy("token_plan.team.policy_title", "坐席策略")}
+            {copy("token_plan.team.policy_title", "席位策略")}
           </h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
             {copy(
               "token_plan.team.seat_management_desc",
-              "每位成员最多持有一个坐席，回收后坐席可分配给其他成员。",
+              "每位成员最多持有一个席位，回收后席位可分配给其他成员。",
             )}
           </p>
         </div>
@@ -154,18 +154,18 @@ export function SdkworkTeamSeatPolicyPanel({
       <div className="mt-5 flex items-start justify-between gap-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 dark:border-white/10 dark:bg-white/5">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-900 dark:text-white">
-            {copy("token_plan.team.auto_assign", "自动为新成员分配坐席")}
+            {copy("token_plan.team.auto_assign", "自动为新成员分配席位")}
           </p>
           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
             {copy(
               "token_plan.team.auto_assign_hint",
-              "当有空闲坐席时，新加入的成员将自动获得坐席。",
+              "当有空闲席位时，新加入的成员将自动获得席位。",
             )}
           </p>
         </div>
         <button
           aria-checked={autoAssignSeat}
-          aria-label={copy("token_plan.team.auto_assign", "自动为新成员分配坐席")}
+          aria-label={copy("token_plan.team.auto_assign", "自动为新成员分配席位")}
           className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:focus-visible:ring-offset-black ${
             autoAssignSeat
               ? "border-sky-500 bg-sky-500"
@@ -193,7 +193,7 @@ export function SdkworkTeamSeatPolicyPanel({
           <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
             {copy(
               "token_plan.team.policy_flex_legacy",
-              "旧版弹性超配策略为只读，保存坐席策略后将统一收敛为严格容量。",
+              "旧版弹性超配策略为只读，保存席位策略后将统一收敛为严格容量。",
             )}
           </p>
         ) : null}
@@ -268,7 +268,7 @@ export function SdkworkTeamSeatPolicyPanel({
             {formatSdkworkTeamCopy(
               copy(
                 "token_plan.team.allocate_hint",
-                "还有 {{seats}} 个空闲坐席未分配。立即填充会把它们分配给组织内的有效成员。",
+                "还有 {{seats}} 个空闲席位未分配。立即填充会把它们分配给组织内的有效成员。",
               ),
               { seats: String(overview.seatsAvailable) },
             )}
@@ -282,7 +282,7 @@ export function SdkworkTeamSeatPolicyPanel({
           >
             {isAllocating
               ? copy("token_plan.team.allocate_running", "分配中…")
-              : copy("token_plan.team.allocate_action", "填充空闲坐席")}
+              : copy("token_plan.team.allocate_action", "填充空闲席位")}
           </Button>
         </div>
       ) : null}

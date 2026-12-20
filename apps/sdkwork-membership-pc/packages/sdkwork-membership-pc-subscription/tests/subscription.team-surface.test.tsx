@@ -233,7 +233,7 @@ describe("shared subscription catalog team capability", () => {
     await waitFor(() => {
       expect(view.container.querySelector("[data-team-plan-surface]")).not.toBeNull();
     });
-    const teamPlan = await screen.findByRole("button", { name: /订阅 5 个坐席/u });
+    const teamPlan = await screen.findByRole("button", { name: /订阅 5 个席位/u });
     fireEvent.click(teamPlan);
 
     await waitFor(() => {
@@ -489,7 +489,7 @@ describe("shared subscription catalog team capability", () => {
     expect(view.container.querySelector("[data-team-plan-header]")).toBeNull();
     expect(screen.queryByText("所属组织")).toBeNull();
     expect(screen.queryByText("未选择组织")).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
     
 
 
@@ -533,7 +533,7 @@ describe("shared subscription catalog team capability", () => {
 
     // The buyer learns about the missing organization only when they place the
     // order; the purchase step routes them into enterprise certification.
-    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
     await waitFor(() => {
       expect(
         view.container.querySelector("[data-team-organization-confirmation]"),
@@ -564,7 +564,7 @@ describe("shared subscription catalog team capability", () => {
     expect(view.container.querySelector("[data-team-seat-directory]")).toBeNull();
     expect(view.container.querySelector("[data-team-organization-bind]")).toBeNull();
 
-    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
     // The purchase no longer creates an organization-less order: it asks the
     // buyer to certify a company first, because an organization-billed
     // subscription needs an organization to bill.
@@ -690,7 +690,7 @@ describe("shared subscription catalog team capability", () => {
     // Exactly one organization, so the purchase re-scopes the session itself;
     // the platform cannot switch without a fresh sign-in, and that surfaces
     // through the checkout confirmation step.
-    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+    fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
 
     await waitFor(() => {
       expect(switchOrganization).toHaveBeenCalledWith(TEAM_ORGANIZATION_ID);
@@ -727,7 +727,7 @@ describe("shared subscription catalog team capability", () => {
       const view = renderPage({ port });
 
       fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
-      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
 
       // No question is asked: the order is created and payment opens.
       await waitFor(() => {
@@ -754,7 +754,7 @@ describe("shared subscription catalog team capability", () => {
       const view = renderPage({ port });
 
       fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
-      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
 
       const modal = await waitFor(() => {
         const found = view.container.querySelector("[data-team-organization-confirmation]");
@@ -795,7 +795,7 @@ describe("shared subscription catalog team capability", () => {
       const view = renderPage({ port });
 
       fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
-      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
 
       const modal = await waitFor(() => {
         const found = view.container.querySelector("[data-team-organization-confirmation]");
@@ -825,7 +825,7 @@ describe("shared subscription catalog team capability", () => {
       const view = renderPage({ port });
 
       fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
-      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
 
       const certification = await screen.findByRole("button", { name: /立即完成企业认证/u });
       expect(startCheckout).not.toHaveBeenCalled();
@@ -850,7 +850,7 @@ describe("shared subscription catalog team capability", () => {
       const view = renderPage({ port });
 
       fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
-      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个坐席/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /订阅 5 个席位/u }));
       await screen.findByRole("button", { name: /取消/u });
       fireEvent.click(screen.getByRole("button", { name: /取消/u }));
 

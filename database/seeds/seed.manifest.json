@@ -19,9 +19,9 @@
   ],
   "localeSets": {
     "zh-CN": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "required": true,
-      "checksum": "sha256:978756a254b241279741247446d2122f6246628cc67933501e86f62f9d38d8c4",
+      "checksum": "sha256:e949dafcda74f7df2c5421d2bc9497afa10235e020ccac3a8842f0647f506cd0",
       "files": [
         "locales/zh-CN/001_catalog_locale.sql"
       ]
