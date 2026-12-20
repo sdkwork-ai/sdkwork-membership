@@ -18,15 +18,17 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use sdkwork_account_repository_sqlx::{PostgresBillingPolicyStore, PostgresCommerceAccountStore};
 use sdkwork_contract_service::CommerceServiceErrorKind;
 use sdkwork_iam_directory_repository_sqlx::{
-    IamDirectoryError, IamDirectoryFuture, IamOrganizationDirectory, IamOrganizationMemberQuery,
-    IamOrganizationMemberRecord, IamOrganizationRecord,
+    IamDirectoryFuture, IamOrganizationDirectory, IamOrganizationMemberQuery,
+    IamOrganizationMemberRecord, IamOrganizationRecord, ManagementScope, ManagementScopeDecision,
 };
 use sdkwork_membership_repository_sqlx::shared::current_timestamp_string;
 use sdkwork_membership_repository_sqlx::{
-    AdminGrantTeamSubscriptionCommand, AdminMembershipStore, AdminMembershipSubject,
-    AppMembershipStore, PostgresCommerceMembershipStore,
+    AccountEnterpriseServiceAvailability, AdminGrantTeamSubscriptionCommand, AdminMembershipStore,
+    AdminMembershipSubject, AppMembershipStore, AppMembershipTeamScope, AssignTeamSeatCommand,
+    PostgresCommerceMembershipStore,
 };
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{postgres::PgConnectOptions, PgPool};
@@ -51,14 +53,6 @@ fn database_url() -> String {
 /// grant reads them through the published port instead of IAM tables.
 #[derive(Debug)]
 struct FakeDirectory;
-
-fn not_supported<T: 'static + Send>() -> IamDirectoryFuture<'static, T> {
-    Box::pin(async move {
-        Err(IamDirectoryError::new(
-            "not supported by the test directory",
-        ))
-    })
-}
 
 impl IamOrganizationDirectory for FakeDirectory {
     fn load_organization<'a>(
@@ -134,10 +128,25 @@ impl IamOrganizationDirectory for FakeDirectory {
     fn load_active_member<'a>(
         &'a self,
         _tenant_id: &'a str,
-        _organization_id: &'a str,
-        _user_id: &'a str,
+        organization_id: &'a str,
+        user_id: &'a str,
     ) -> IamDirectoryFuture<'a, Option<IamOrganizationMemberRecord>> {
-        not_supported()
+        let organization_id = organization_id.to_owned();
+        let user_id = user_id.to_owned();
+        Box::pin(async move {
+            Ok((organization_id == ORGANIZATION && user_id == OWNER_USER.to_string()).then(|| {
+                IamOrganizationMemberRecord {
+                    membership_id: "membership-owner".to_owned(),
+                    user_id,
+                    membership_kind: "owner".to_owned(),
+                    display_name: Some("Acme Owner".to_owned()),
+                    username: Some("acme-owner".to_owned()),
+                    email: None,
+                    status: "active".to_owned(),
+                    is_primary: true,
+                }
+            }))
+        })
     }
 
     fn filter_active_member_ids<'a>(
@@ -163,6 +172,38 @@ impl IamOrganizationDirectory for FakeDirectory {
     ) -> IamDirectoryFuture<'a, bool> {
         let allowed = matches!(user_id.parse::<i64>(), Ok(OPERATOR_USER) | Ok(OWNER_USER));
         Box::pin(async move { Ok(allowed) })
+    }
+
+    fn resolve_organization_management_scope<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        actor_user_id: &'a str,
+        _capability: &'a str,
+    ) -> IamDirectoryFuture<'a, ManagementScopeDecision> {
+        let allowed = matches!(actor_user_id.parse::<i64>(), Ok(OPERATOR_USER) | Ok(OWNER_USER));
+        Box::pin(async move {
+            Ok(if allowed {
+                ManagementScopeDecision::Allowed(ManagementScope::AllOrganization)
+            } else {
+                ManagementScopeDecision::Denied
+            })
+        })
+    }
+
+    fn filter_organization_member_ids_in_management_scope<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: &'a str,
+        _scope: &'a ManagementScope,
+        candidate_user_ids: &'a [String],
+    ) -> IamDirectoryFuture<'a, Vec<String>> {
+        let kept = candidate_user_ids
+            .iter()
+            .filter(|user_id| user_id.parse::<i64>() == Ok(OWNER_USER))
+            .cloned()
+            .collect();
+        Box::pin(async move { Ok(kept) })
     }
 }
 
@@ -536,4 +577,86 @@ async fn concurrent_identical_grants_open_exactly_one_subscription() {
         .await
         .expect("count subscriptions");
     assert_eq!(rows, 1, "one operator action must open one subscription");
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_grant_issues_usable_token_bank_credits_before_the_next_seat_assignment() {
+    let (pool, _legacy_store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+    sqlx::query(
+        "UPDATE membership_package
+         SET seat_credit_monthly_amount = 2000,
+             seat_credit_policy_version = 'team-credit-v1'
+         WHERE id = 'pkg-team-month'",
+    )
+    .execute(&pool)
+    .await
+    .expect("configure the team monthly credit policy");
+    sqlx::raw_sql(include_str!(
+        "../../../../sdkwork-account/database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline in the isolated schema");
+
+    let availability = AccountEnterpriseServiceAvailability::new(Arc::new(
+        PostgresBillingPolicyStore::new(pool.clone()),
+    ));
+    let store = PostgresCommerceMembershipStore::with_organization_directory(
+        pool.clone(),
+        Arc::new(FakeDirectory),
+    )
+    .with_enterprise_service_availability(Arc::new(availability))
+    .with_team_credit_lot_port(Arc::new(PostgresCommerceAccountStore::new(pool.clone())));
+
+    let opened = store
+        .grant_admin_team_subscription(grant_command("grant-credit", 8, false))
+        .await
+        .expect("grant opens the seat subscription");
+    assert_eq!(opened.status, "active");
+
+    // The grant must persist and settle the 8 seats x 2000 monthly Credits
+    // before returning, without waiting for the periodic lifecycle sweep.
+    let posting: (String, i64) = sqlx::query_as(
+        "SELECT status, amount
+         FROM membership_team_credit_posting
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND kind = 'monthly_base'",
+    )
+    .bind(TENANT)
+    .bind(&opened.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("grant persisted its monthly base obligation");
+    assert_eq!(posting.0, "posted");
+    assert_eq!(posting.1, 16_000);
+
+    let lot: (i64, i64) = sqlx::query_as(
+        "SELECT CAST(granted_amount AS BIGINT), CAST(remaining_amount AS BIGINT)
+         FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("account granted the team Credit lot during the grant call");
+    assert_eq!(lot, (16_000, 16_000));
+
+    // The exact reported failure: the operator allocates a seat right after
+    // opening the subscription. The availability gate must now find the
+    // Credits the grant issued and allow the occupancy.
+    let assigned = store
+        .assign_team_seat(AssignTeamSeatCommand {
+            scope: AppMembershipTeamScope {
+                tenant_id: TENANT.to_string(),
+                organization_id: ORGANIZATION.to_owned(),
+                user_id: OPERATOR_USER.to_string(),
+            },
+            target_user_id: OWNER_USER.to_string(),
+            requested_at: current_timestamp_string(),
+        })
+        .await
+        .expect("the seat allocation right after the grant must find usable Credits");
+    assert_eq!(assigned.seat_no, 1);
 }

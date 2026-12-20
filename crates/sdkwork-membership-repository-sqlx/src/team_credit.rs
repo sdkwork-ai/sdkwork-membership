@@ -1334,21 +1334,89 @@ async fn claim_due_team_credit_postings(
     tx.commit()
         .await
         .map_err(|error| credit_error("failed to commit team credit claims", error))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| TeamCreditPostingWork {
-            id: text(&row, "id"),
-            tenant_id: text(&row, "tenant_id"),
-            account_organization_id: integer(&row, "account_organization_id"),
-            subscription_id: text(&row, "subscription_id"),
-            cycle_key: text(&row, "cycle_key"),
-            posting_key: text(&row, "posting_key"),
-            posting_ref: text(&row, "posting_ref"),
-            amount: integer(&row, "amount"),
-            expires_at: text(&row, "expires_at"),
-            attempts: row.try_get::<i32, _>("attempts").unwrap_or(0),
-        })
-        .collect())
+    Ok(rows.iter().map(team_credit_posting_work).collect())
+}
+
+fn team_credit_posting_work(row: &sqlx::postgres::PgRow) -> TeamCreditPostingWork {
+    TeamCreditPostingWork {
+        id: text(row, "id"),
+        tenant_id: text(row, "tenant_id"),
+        account_organization_id: integer(row, "account_organization_id"),
+        subscription_id: text(row, "subscription_id"),
+        cycle_key: text(row, "cycle_key"),
+        posting_key: text(row, "posting_key"),
+        posting_ref: text(row, "posting_ref"),
+        amount: integer(row, "amount"),
+        expires_at: text(row, "expires_at"),
+        attempts: row.try_get::<i32, _>("attempts").unwrap_or(0),
+    }
+}
+
+/// Claims the pending/failed team-Credit obligations of one subscription.
+///
+/// Unlike the periodic claim it does not wait for `next_attempt_at`: the
+/// operator grant has just persisted the base obligation and the next action
+/// (seat allocation) needs the Credits now. The claim lock/lease and the
+/// per-subscription grant fence are shared with the lifecycle sweep, so a
+/// concurrent sweep either posts first (this path then skips the row under the
+/// same lock) or waits for this path to commit the same idempotent grant.
+async fn claim_team_credit_postings_for_subscription(
+    pool: &PgPool,
+    tenant_id: i64,
+    subscription_id: &str,
+    now: &str,
+    limit: i64,
+) -> AppMembershipResult<Vec<TeamCreditPostingWork>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| credit_error("failed to begin targeted team credit claim", error))?;
+    let lock_key = crate::shared::stable_membership_i64_id(POSTING_CLAIM_LOCK);
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| credit_error("failed to lock targeted team credit claims", error))?;
+    let rows = sqlx::query(
+        r#"
+        WITH due AS (
+            SELECT id
+            FROM membership_team_credit_posting
+            WHERE status IN ('pending', 'failed')
+              AND tenant_id = CAST($1 AS TEXT)
+              AND subscription_id = $2
+            ORDER BY created_at ASC, id ASC
+            LIMIT $3
+            FOR UPDATE SKIP LOCKED
+        )
+        UPDATE membership_team_credit_posting AS posting
+        SET attempts = posting.attempts + 1,
+            next_attempt_at = CAST($4 AS TIMESTAMPTZ) + ($5 * INTERVAL '1 second'),
+            updated_at = CAST($4 AS TIMESTAMPTZ)
+        FROM due
+        WHERE posting.id = due.id
+        RETURNING
+            posting.id, posting.tenant_id, posting.organization_id,
+            posting.account_organization_id, posting.subscription_id,
+            posting.cycle_id, posting.cycle_key, posting.posting_key,
+            posting.posting_ref, posting.kind, posting.source_order_id,
+            posting.amount, posting.attempts,
+            TO_CHAR(posting.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+                AS expires_at
+        "#,
+    )
+    .bind(tenant_id.to_string())
+    .bind(subscription_id)
+    .bind(limit)
+    .bind(now)
+    .bind(POSTING_CLAIM_LEASE_SECONDS)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| credit_error("failed to claim targeted team credit postings", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| credit_error("failed to commit targeted team credit claims", error))?;
+    Ok(rows.iter().map(team_credit_posting_work).collect())
 }
 
 fn request_hash(payload: &str) -> CommerceRequestHash {
@@ -1823,6 +1891,80 @@ async fn process_due_team_credit_caps(
     Ok(())
 }
 
+async fn settle_claimed_team_credit_postings(
+    pool: &PgPool,
+    account_port: &dyn AccountTokenBankLotPort,
+    now: &str,
+    work: Vec<TeamCreditPostingWork>,
+    outcome: &mut TeamCreditProcessOutcome,
+) -> AppMembershipResult<()> {
+    for item in work {
+        outcome.postings_claimed += 1;
+        let command = grant_command(&item)?;
+        let hash = grant_hash(&command);
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|error| credit_error("failed to begin team credit grant fence", error))?;
+        // Hold the same per-subscription lock as the refund flow while the
+        // account grant is in flight and its posting is marked. A refund
+        // therefore either observes a posted obligation and caps it, or
+        // voids the row first and the worker skips the grant.
+        lock_team_credit_subscription(&mut tx, &item.tenant_id, &item.subscription_id).await?;
+        let current_status: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT status
+            FROM membership_team_credit_posting
+            WHERE tenant_id = CAST($1 AS TEXT) AND id = $2
+            FOR UPDATE
+            "#,
+        )
+        .bind(&item.tenant_id)
+        .bind(&item.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| {
+            credit_error("failed to re-read team credit posting under lock", error)
+        })?;
+        if !matches!(current_status.as_deref(), Some("pending") | Some("failed")) {
+            tx.rollback().await.map_err(|error| {
+                credit_error("failed to rollback skipped team credit posting", error)
+            })?;
+            continue;
+        }
+        match account_port.grant_token_bank_lot(command, hash).await {
+            Ok(receipt) => {
+                outcome.postings_posted += 1;
+                if receipt.replayed {
+                    outcome.postings_replayed += 1;
+                }
+                let marked = mark_team_credit_posted(&mut tx, &item, &receipt, now).await?;
+                tx.commit()
+                    .await
+                    .map_err(|error| credit_error("failed to commit team credit grant", error))?;
+                if !marked {
+                    enqueue_team_credit_late_grant_cap(
+                        pool,
+                        &item.tenant_id,
+                        &item.subscription_id,
+                        &item.id,
+                        now,
+                    )
+                    .await?;
+                }
+            }
+            Err(error) => {
+                outcome.postings_failed += 1;
+                mark_team_credit_failed(&mut tx, &item, &error, now).await?;
+                tx.commit().await.map_err(|error| {
+                    credit_error("failed to commit team credit grant failure", error)
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Claims pending/failed obligations under a short advisory lock and lease,
 /// grants each through account's Token Bank lot port, and persists the receipt
 /// or retry state. Account idempotency makes a crash after commit replay-safe.
@@ -1840,69 +1982,7 @@ pub async fn process_due_team_credit_postings(
             break;
         }
         let exhausted = work.len() < usize::try_from(limit).unwrap_or(usize::MAX);
-        for item in work {
-            outcome.postings_claimed += 1;
-            let command = grant_command(&item)?;
-            let hash = grant_hash(&command);
-            let mut tx = pool.begin().await.map_err(|error| {
-                credit_error("failed to begin team credit grant fence", error)
-            })?;
-            // Hold the same per-subscription lock as the refund flow while the
-            // account grant is in flight and its posting is marked. A refund
-            // therefore either observes a posted obligation and caps it, or
-            // voids the row first and the worker skips the grant.
-            lock_team_credit_subscription(&mut tx, &item.tenant_id, &item.subscription_id).await?;
-            let current_status: Option<String> = sqlx::query_scalar(
-                r#"
-                SELECT status
-                FROM membership_team_credit_posting
-                WHERE tenant_id = CAST($1 AS TEXT) AND id = $2
-                FOR UPDATE
-                "#,
-            )
-            .bind(&item.tenant_id)
-            .bind(&item.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|error| {
-                credit_error("failed to re-read team credit posting under lock", error)
-            })?;
-            if !matches!(current_status.as_deref(), Some("pending") | Some("failed")) {
-                tx.rollback().await.map_err(|error| {
-                    credit_error("failed to rollback skipped team credit posting", error)
-                })?;
-                continue;
-            }
-            match account_port.grant_token_bank_lot(command, hash).await {
-                Ok(receipt) => {
-                    outcome.postings_posted += 1;
-                    if receipt.replayed {
-                        outcome.postings_replayed += 1;
-                    }
-                    let marked = mark_team_credit_posted(&mut tx, &item, &receipt, now).await?;
-                    tx.commit().await.map_err(|error| {
-                        credit_error("failed to commit team credit grant", error)
-                    })?;
-                    if !marked {
-                        enqueue_team_credit_late_grant_cap(
-                            pool,
-                            &item.tenant_id,
-                            &item.subscription_id,
-                            &item.id,
-                            now,
-                        )
-                        .await?;
-                    }
-                }
-                Err(error) => {
-                    outcome.postings_failed += 1;
-                    mark_team_credit_failed(&mut tx, &item, &error, now).await?;
-                    tx.commit().await.map_err(|error| {
-                        credit_error("failed to commit team credit grant failure", error)
-                    })?;
-                }
-            }
-        }
+        settle_claimed_team_credit_postings(pool, account_port, now, work, &mut outcome).await?;
         if exhausted {
             break;
         }
@@ -1912,6 +1992,55 @@ pub async fn process_due_team_credit_postings(
         expire_due_team_credit_lots(pool, account_port, now).await?;
     outcome.expired_lot_count = expired_lot_count;
     outcome.expired_amount_total = expired_amount_total;
+    Ok(outcome)
+}
+
+/// Immediately settles the team-Credit obligations of one subscription.
+///
+/// An operator-opened seat subscription becomes active before any seat is
+/// allocated, so its first monthly Credit obligation must reach the
+/// account-owned Token Bank before the grant response lets the operator assign
+/// a seat. The periodic lifecycle sweep remains the retry path for failures and
+/// for later cycles; this targeted settle only moves the already-persisted
+/// obligation forward under the same claim/lease and grant fence as the sweep.
+pub(crate) async fn settle_team_credit_postings_for_subscription(
+    pool: &PgPool,
+    account_port: &dyn AccountTokenBankLotPort,
+    tenant_id: i64,
+    subscription_id: &str,
+    now: &str,
+) -> AppMembershipResult<TeamCreditProcessOutcome> {
+    let mut outcome = TeamCreditProcessOutcome::default();
+    // The operator grant already persisted the base obligation in its
+    // activation transaction. Re-ensuring here is an idempotent safety net for
+    // a replay that lands before the next sweep and re-evaluates the anchored
+    // cycle at the current instant.
+    let mut tx = pool.begin().await.map_err(|error| {
+        credit_error("failed to begin team credit subscription settle", error)
+    })?;
+    ensure_team_credit_cycle_in_tx(&mut tx, tenant_id, subscription_id, now, true).await?;
+    tx.commit().await.map_err(|error| {
+        credit_error("failed to commit team credit subscription settle", error)
+    })?;
+    let limit = 200;
+    for _ in 0..20 {
+        let work = claim_team_credit_postings_for_subscription(
+            pool,
+            tenant_id,
+            subscription_id,
+            now,
+            limit,
+        )
+        .await?;
+        if work.is_empty() {
+            break;
+        }
+        let exhausted = work.len() < usize::try_from(limit).unwrap_or(usize::MAX);
+        settle_claimed_team_credit_postings(pool, account_port, now, work, &mut outcome).await?;
+        if exhausted {
+            break;
+        }
+    }
     Ok(outcome)
 }
 

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Months, NaiveDateTime};
+use sdkwork_account_service::AccountTokenBankLotPort;
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_directory_repository_sqlx::{
     organization_capability, IamDirectoryError, IamOrganizationDirectory,
@@ -536,6 +537,10 @@ pub struct PostgresCommerceMembershipStore {
     organization_directory: Arc<dyn IamOrganizationDirectory>,
     /// Account-owned enterprise service availability for new seat occupancy.
     service_availability: Option<Arc<dyn EnterpriseServiceAvailabilityPort>>,
+    /// Account-owned Token Bank lot port used to settle the team-Credit
+    /// obligation an operator grant has just persisted before the grant
+    /// response lets the operator allocate a seat.
+    team_credit_lot_port: Option<Arc<dyn AccountTokenBankLotPort>>,
 }
 
 impl std::fmt::Debug for PostgresCommerceMembershipStore {
@@ -554,6 +559,7 @@ impl PostgresCommerceMembershipStore {
             pool,
             organization_directory,
             service_availability: None,
+            team_credit_lot_port: None,
         }
     }
 
@@ -570,6 +576,7 @@ impl PostgresCommerceMembershipStore {
             pool,
             organization_directory,
             service_availability: None,
+            team_credit_lot_port: None,
         }
     }
 
@@ -585,6 +592,21 @@ impl PostgresCommerceMembershipStore {
         service_availability: Arc<dyn EnterpriseServiceAvailabilityPort>,
     ) -> Self {
         self.service_availability = Some(service_availability);
+        self
+    }
+
+    /// Wire the account-owned Token Bank lot port.
+    ///
+    /// When present, an operator team-subscription grant settles its current
+    /// monthly team-Credit obligation through this port before returning, so
+    /// the subscription's Credits are usable for the next seat allocation
+    /// instead of waiting for the periodic lifecycle sweep. An unwired store
+    /// keeps the sweep-only behavior for existing tests and legacy callers.
+    pub fn with_team_credit_lot_port(
+        mut self,
+        team_credit_lot_port: Arc<dyn AccountTokenBankLotPort>,
+    ) -> Self {
+        self.team_credit_lot_port = Some(team_credit_lot_port);
         self
     }
 
@@ -1821,8 +1843,13 @@ impl AdminMembershipStore for PostgresCommerceMembershipStore {
         command: AdminGrantTeamSubscriptionCommand,
     ) -> AdminMembershipFuture<'a, AdminTeamSubscriptionItem> {
         Box::pin(async move {
-            grant_admin_team_subscription(&self.pool, self.organization_directory.as_ref(), command)
-                .await
+            grant_admin_team_subscription(
+                &self.pool,
+                self.organization_directory.as_ref(),
+                self.team_credit_lot_port.as_deref(),
+                command,
+            )
+            .await
         })
     }
 }
@@ -12087,6 +12114,7 @@ async fn allocate_admin_team_seats(
 async fn grant_admin_team_subscription(
     pool: &PgPool,
     organization_directory: &dyn IamOrganizationDirectory,
+    team_credit_lot_port: Option<&dyn AccountTokenBankLotPort>,
     command: AdminGrantTeamSubscriptionCommand,
 ) -> AppMembershipResult<AdminTeamSubscriptionItem> {
     validate_admin_team_grant(&command)?;
@@ -12132,25 +12160,36 @@ async fn grant_admin_team_subscription(
         .await
         .map_err(|error| store_error("failed to lock admin team subscription grant", error))?;
 
-    let replayed: bool = sqlx::query_scalar(
+    let replayed_subscription_id: Option<String> = sqlx::query_scalar(
         r#"
-        SELECT EXISTS(
-            SELECT 1
-            FROM membership_subscription
-            WHERE tenant_id = CAST($1 AS TEXT)
-              AND source_order_id = $2
-        )
+        SELECT id
+        FROM membership_subscription
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND source_order_id = $2
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
         "#,
     )
     .bind(tenant_id)
     .bind(&grant_order_id)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| store_error("failed to inspect team subscription grant replay", error))?;
-    if replayed {
+    if let Some(replayed_subscription_id) = replayed_subscription_id {
         tx.rollback().await.map_err(|error| {
             store_error("failed to rollback replayed team subscription grant", error)
         })?;
+        // A retry uses the same idempotency key, so it is the natural recovery
+        // path when the first call committed the subscription but its inline
+        // credit settlement failed. Re-settling before the replay response
+        // makes the next seat allocation find the Credits.
+        settle_admin_grant_team_credits(
+            pool,
+            team_credit_lot_port,
+            tenant_id,
+            &replayed_subscription_id,
+        )
+        .await?;
         return load_admin_team_subscription(pool, tenant_id, &organization_id)
             .await?
             .ok_or_else(|| {
@@ -12372,6 +12411,18 @@ async fn grant_admin_team_subscription(
         .await
         .map_err(|error| store_error("failed to commit team subscription grant", error))?;
 
+    // The grant is now durably active. Settle its first monthly team-Credit
+    // obligation through the account-owned Token Bank port before returning:
+    // the very next operator action is normally a seat allocation, which the
+    // service-availability gate refuses while no usable Credits exist.
+    settle_admin_grant_team_credits(
+        pool,
+        team_credit_lot_port,
+        tenant_id,
+        &subscription_id,
+    )
+    .await?;
+
     load_admin_team_subscription(pool, tenant_id, &organization_id)
         .await?
         .ok_or_else(|| {
@@ -12379,6 +12430,35 @@ async fn grant_admin_team_subscription(
                 "team_subscription_not_found: the granted subscription could not be reloaded",
             )
         })
+}
+
+/// Settles the team-Credit obligation of a just-granted subscription through
+/// the account-owned Token Bank lot port when production composition wires it.
+///
+/// The grant transaction has already committed. A settlement failure is
+/// recorded on the posting and retried by the lifecycle sweep; the grant is
+/// idempotent by `requestId`, and the replay path re-runs this settlement, so
+/// a retry recovers without creating a second subscription. Without a port the
+/// periodic lifecycle sweep remains the only issuer (legacy/test wiring).
+async fn settle_admin_grant_team_credits(
+    pool: &PgPool,
+    team_credit_lot_port: Option<&dyn AccountTokenBankLotPort>,
+    tenant_id: i64,
+    subscription_id: &str,
+) -> AppMembershipResult<()> {
+    let Some(account_port) = team_credit_lot_port else {
+        return Ok(());
+    };
+    let now = current_timestamp_string();
+    crate::team_credit::settle_team_credit_postings_for_subscription(
+        pool,
+        account_port,
+        tenant_id,
+        subscription_id,
+        &now,
+    )
+    .await?;
+    Ok(())
 }
 
 fn validate_admin_team_grant(

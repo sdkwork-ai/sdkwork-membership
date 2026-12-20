@@ -202,15 +202,21 @@ impl MembershipServiceHost {
 }
 
 /// Compose the membership store with the real account-owned availability
-/// adapter over the same PostgreSQL pool.
+/// adapter and Token Bank lot port over the same PostgreSQL pool.
+///
+/// The lot port lets an operator team-subscription grant settle its first
+/// monthly team-Credit obligation before the grant returns, so the next seat
+/// allocation finds usable Credits instead of waiting for the lifecycle sweep.
 fn membership_store_with_account_availability(
     pool: sqlx::PgPool,
 ) -> PostgresCommerceMembershipStore {
     let availability = AccountEnterpriseServiceAvailability::new(Arc::new(
         PostgresBillingPolicyStore::new(pool.clone()),
     ));
+    let team_credit_lot_port = Arc::new(PostgresCommerceAccountStore::new(pool.clone()));
     PostgresCommerceMembershipStore::new(pool)
         .with_enterprise_service_availability(Arc::new(availability))
+        .with_team_credit_lot_port(team_credit_lot_port)
 }
 
 /// 会员订阅生命周期扫描默认间隔（秒）：300（5 分钟）。
