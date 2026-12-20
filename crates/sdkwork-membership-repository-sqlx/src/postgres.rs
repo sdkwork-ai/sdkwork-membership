@@ -12903,6 +12903,52 @@ fn membership_organization_subject_text(
         .unwrap_or_else(|| organization_scope.to_string())
 }
 
+fn organization_subject_matches_scope(candidate: &str, organization_scope: i64) -> bool {
+    organization_scope > 0
+        && sdkwork_utils_rust::organization_scope_id(Some(candidate.trim()))
+            == u64::try_from(organization_scope).ok()
+}
+
+/// Resolve the raw IAM organization subject (`iamorg-<uuid>` or a legacy
+/// numeric id) whose canonical numeric scope equals `organization_scope`.
+///
+/// Runtime adapters such as the Cloud Router gateway hold only the numeric
+/// scope from their membership projection, while membership-owned team rows
+/// key on the verified raw IAM subject. This read lets a trusted adapter find
+/// the raw subject without guessing or inverting the one-way projection.
+pub async fn resolve_team_organization_subject_by_scope(
+    pool: &PgPool,
+    tenant_id: i64,
+    organization_scope: i64,
+) -> AppMembershipResult<Option<String>> {
+    if tenant_id <= 0 || organization_scope <= 0 {
+        return Ok(None);
+    }
+    let candidates: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT DISTINCT COALESCE(NULLIF(ms.subject_id, ''), ms.organization_id)
+        FROM membership_subscription ms
+        WHERE ms.tenant_id = CAST($1 AS TEXT)
+          AND ms.subject_type = 'organization'
+          AND ms.organization_binding_status = 'bound'
+          AND COALESCE(NULLIF(ms.subject_id, ''), ms.organization_id) <> ''
+        ORDER BY 1
+        "#,
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| {
+        store_error(
+            "failed to resolve team organization subject by scope",
+            error,
+        )
+    })?;
+    Ok(candidates
+        .into_iter()
+        .find(|candidate| organization_subject_matches_scope(candidate, organization_scope)))
+}
+
 /// Writes the operator grant to the subscription change log.
 ///
 /// `action` is `activate` for a new term and `renew` for an extension, both of
@@ -14941,6 +14987,22 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs() as i64)
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn organization_subject_matches_scope_accepts_raw_and_numeric_subjects() {
+        let raw = "iamorg-930003-team-grant";
+        let scope = sdkwork_utils_rust::organization_scope_id(Some(raw))
+            .and_then(|value| i64::try_from(value).ok())
+            .expect("canonical organization scope");
+        assert!(organization_subject_matches_scope(raw, scope));
+        assert!(organization_subject_matches_scope(&scope.to_string(), scope));
+        assert!(!organization_subject_matches_scope(
+            "iamorg-00000000-0000-4000-8000-000000000001",
+            scope
+        ));
+        assert!(!organization_subject_matches_scope("", scope));
+        assert!(!organization_subject_matches_scope(raw, 0));
     }
 
     #[test]
