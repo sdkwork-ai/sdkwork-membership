@@ -21,6 +21,28 @@ membership adapter collapsed every account error into a stable but misleading
 | 4 | `postgres.rs` `insert_seat_expansion_change_log` | The `seat_purchase` audit row for paid seat expansion stored `command.subject.organization_id` (numeric projection), so seat audit queries filtered by the raw team organization could not see it. | Bind `expansion.organization_subject_id`. |
 | 5 | `routes-membership-backend-api/src/admin_router.rs` `resolve_admin_organization_target/filter` | An ORGANIZATION login's numeric projection was treated as the team resource id: a raw `iamorg-…` target was rejected as a mismatch and an omitted target returned the numeric scope, which matches no `membership_*` team row. | Carry the raw server-resolved organization subject on `AdminMembershipSubject.organization_subject_id` and use it for the target/own comparison and list filter. |
 
+## Round 2: team purchase / fulfillment / renewal chain
+
+| # | Location | Defect | Fix |
+| --- | --- | --- | --- |
+| 6 | `postgres.rs` `activate_membership_purchase` | Paid team fulfillment looked up the pending `membership_subscription` row by the numeric `subject.organization_id`; a team row keys `organization_id` on `iamorg-…`, so activation reported "pending activation was not found". Admin grants bypassed this lookup, which hid the defect. | `FulfillMembershipPurchaseCommand` now carries the raw `organization_subject_id` from the order; the lookup uses `membership_organization_subject_text` (raw subject when present, numeric scope for personal/legacy rows). |
+| 7 | `postgres.rs` `load_fulfillment_outcome_by_idempotency`, paid-fulfillment `period_exists`, `load_purchase_outcome_by_idempotency`, `purchase_refund.rs` `load_previous_subscription` | Same numeric-organization filter on `membership_subscription.organization_id`; a team order could be treated as "not reserved" (re-reserved) or fail replay detection, and a renewal snapshot could silently be `None`. | Use the same effective organization text in all four queries (raw subject for team, numeric fallback). |
+| 8 | `routes-membership-app-api/router.rs` `build_submit_purchase_command` | The app purchase reservation always set `organization_subject_id: None`, so a team purchase through the membership app stored the numeric organization scope instead of the raw `iamorg-…` subject. | Pass the raw verified principal organization subject into the purchase command. |
+| 9 | `sdkwork-community` `sdkwork-community-commerce-membership-embedded` | Embedded service subject used `scope.organization_id().parse::<i64>()`, dropping string-plane organization ids to the configured fallback; the `AdminMembershipSubject` field addition needed the same raw/number pairing. | Project with canonical `organization_scope_id`, keep raw `organization_subject_id`, and clone the now non-`Copy` subject in `service_subject()`. |
+
+### ID-shape checks from production data
+
+- `iam_organization.id`: 5 of 6 active organizations are `iamorg-<uuid>`.
+- `iam_department.id`: 12 of 48 are `iamdept-<uuid>`; seat policy / source-claim / unmet-candidate
+  code carries every department id as text and has no `i64` parse.
+- `iam_user.id`: numeric for normal users; only `system` and a disabled repair operator are
+  non-numeric. Seat assignment/revocation/blacklist/audit code carries user ids as text and
+  never parses them into an integer. `AppMembershipSubject.user_id: i64` is the membership
+  account model (numeric snowflake login users), not a seat resource identifier.
+- `membership_subscription.plan_id` is the text storage id (`plan-team-starter`), while the
+  API `planId` is a plan rank and `packageId` is the int64 catalog `external_id`; both are
+  documented DTO semantics, not crossed with the text storage primary keys.
+
 ## Surfaces rechecked with no conversion defect found
 
 - App membership team routes (`teamSubscription.*`, `teamSeats.*`, policies,
@@ -45,6 +67,8 @@ membership adapter collapsed every account error into a stable but misleading
 - Seat OpenAPI DTOs declare `organizationId`, `userId`, `policyId`,
   `subscriptionId` etc. as unpatterned strings; only `planId`/`packageId`
   (int64 external ids) declare `format: int64` with a decimal-string pattern.
+- Team order fulfillment/activation/idempotency and renewal snapshot paths now use the
+  same effective organization text as the subscription rows (see round 2).
 
 ## Verification
 
@@ -57,6 +81,12 @@ cargo test -p sdkwork-routes-membership-backend-api --lib --offline
 
 cargo test -p sdkwork-membership-repository-sqlx --tests --no-run --offline
   -> all integration test targets compiled
+
+cargo test -p sdkwork-routes-membership-app-api --lib --offline
+  -> 8 passed; 0 failed
+
+cargo test -p sdkwork-community-commerce-membership-embedded --lib --offline
+  -> 2 passed; 0 failed
 ```
 
 `AdminMembershipSubject` is no longer `Copy` (it now carries the raw subject).

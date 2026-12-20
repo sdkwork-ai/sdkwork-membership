@@ -117,7 +117,7 @@ pub(crate) async fn record_fulfillment_snapshot(
 pub(crate) async fn load_previous_subscription(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: i64,
-    organization_id: i64,
+    organization_subject_id: &str,
     membership_id: &str,
 ) -> AppMembershipResult<Option<String>> {
     let row = sqlx::query(
@@ -132,7 +132,7 @@ pub(crate) async fn load_previous_subscription(
     )
     .bind(tenant_id)
     .bind(membership_id)
-    .bind(organization_id)
+    .bind(organization_subject_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {

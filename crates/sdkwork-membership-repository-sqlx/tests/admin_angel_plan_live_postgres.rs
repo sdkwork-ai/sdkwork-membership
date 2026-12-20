@@ -346,6 +346,7 @@ async fn angel_purchase_grants_its_qualification_and_gift_quota() {
     store
         .fulfill_purchase(FulfillMembershipPurchaseCommand {
             subject,
+            organization_subject_id: None,
             order_id: "order-angel-buy".to_owned(),
             request_no: "REQ-ANGEL-BUY".to_owned(),
             idempotency_key: "idem-angel-buy-activate".to_owned(),

@@ -671,6 +671,11 @@ pub struct SubmitMembershipPurchaseCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FulfillMembershipPurchaseCommand {
     pub subject: AppMembershipSubject,
+    /// Raw IAM organization subject from the order. Team subscription rows and
+    /// their periods key `organization_id`/`subject_id` on this value; the
+    /// numeric `subject.organization_id` scope is only the fallback for
+    /// personal rows and legacy callers.
+    pub organization_subject_id: Option<String>,
     pub order_id: String,
     pub request_no: String,
     pub idempotency_key: String,

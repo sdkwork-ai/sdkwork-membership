@@ -1079,9 +1079,16 @@ async fn submit_purchase(
     let subject = resolve_required_membership_subject(state, ctx)?;
     let (package_id, order_id, request_no) = validate_purchase_request(request)?;
     let idempotency_key = ctx.request_id.0.clone();
+    let organization_subject_id = ctx
+        .principal()
+        .and_then(|principal| principal.organization_id())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "0")
+        .map(str::to_owned);
     let command = build_submit_purchase_command(
         state,
         subject,
+        organization_subject_id,
         package_id,
         order_id,
         request_no,
@@ -1188,6 +1195,7 @@ fn validate_purchase_request(
 fn build_submit_purchase_command(
     state: &AppMembershipState,
     subject: AppMembershipSubject,
+    organization_subject_id: Option<String>,
     package_id: i64,
     order_id: String,
     request_no: String,
@@ -1213,7 +1221,7 @@ fn build_submit_purchase_command(
         // order (fulfillment) carries the real seat quantity and organization
         // subject for team plans.
         seats: 1,
-        organization_subject_id: None,
+        organization_subject_id,
         duration_override: None,
         grace_days_override: None,
         seats_explicit: false,

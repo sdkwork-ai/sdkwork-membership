@@ -5999,6 +5999,10 @@ async fn load_purchase_outcome_by_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     command: &SubmitMembershipPurchaseCommand,
 ) -> AppMembershipResult<Option<AppMembershipPurchaseOutcome>> {
+    let organization_text = membership_organization_subject_text(
+        command.organization_subject_id.as_deref(),
+        command.subject.organization_id,
+    );
     let row = sqlx::query(
         r#"
         SELECT
@@ -6015,7 +6019,7 @@ async fn load_purchase_outcome_by_idempotency(
         "#,
     )
     .bind(command.subject.tenant_id)
-    .bind(command.subject.organization_id)
+    .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -6130,6 +6134,7 @@ async fn fulfill_paid_purchase_by_order(
     let purchase = paid_membership_purchase_submit_command(&command)?;
     let fulfillment = FulfillMembershipPurchaseCommand {
         subject: command.subject,
+        organization_subject_id: command.organization_subject_id.clone(),
         order_id: command.order_id.trim().to_owned(),
         request_no: command.request_no.trim().to_owned(),
         idempotency_key: command.idempotency_key.trim().to_owned(),
@@ -6150,11 +6155,15 @@ async fn fulfill_paid_purchase_by_order(
         .await
         .map_err(|error| store_error("failed to lock paid membership fulfillment", error))?;
 
+    let fulfillment_organization_text = membership_organization_subject_text(
+        command.organization_subject_id.as_deref(),
+        command.subject.organization_id,
+    );
     let previous_subscription_json = if matches!(command.action.as_str(), "renew" | "upgrade") {
         load_previous_subscription(
             &mut tx,
             command.subject.tenant_id,
-            command.subject.organization_id,
+            &fulfillment_organization_text,
             &purchase.membership_uuid,
         )
         .await?
@@ -6186,7 +6195,7 @@ async fn fulfill_paid_purchase_by_order(
         "#,
     )
     .bind(command.subject.tenant_id)
-    .bind(command.subject.organization_id)
+    .bind(&fulfillment_organization_text)
     .bind(command.subject.user_id)
     .bind(command.order_id.trim())
     .fetch_one(&mut *tx)
@@ -6765,6 +6774,10 @@ async fn activate_membership_purchase(
         return Ok(outcome);
     }
 
+    let organization_text = membership_organization_subject_text(
+        command.organization_subject_id.as_deref(),
+        command.subject.organization_id,
+    );
     let row = sqlx::query(
         r#"
         SELECT ms.id, ms.status, mp.status AS period_status
@@ -6781,7 +6794,7 @@ async fn activate_membership_purchase(
         "#,
     )
     .bind(command.subject.tenant_id)
-    .bind(command.subject.organization_id)
+    .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.order_id)
     .fetch_optional(&mut **tx)
@@ -7344,6 +7357,7 @@ async fn grant_coupon_subscription(
         organization_directory,
         FulfillMembershipPurchaseCommand {
             subject: command.subject,
+            organization_subject_id: None,
             order_id: command.order_id.clone(),
             request_no: command.request_no.clone(),
             idempotency_key: command.idempotency_key.clone(),
@@ -7560,6 +7574,10 @@ async fn load_fulfillment_outcome_by_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     command: &FulfillMembershipPurchaseCommand,
 ) -> AppMembershipResult<Option<FulfillMembershipPurchaseOutcome>> {
+    let organization_text = membership_organization_subject_text(
+        command.organization_subject_id.as_deref(),
+        command.subject.organization_id,
+    );
     let row = sqlx::query(
         r#"
         SELECT ms.status
@@ -7578,7 +7596,7 @@ async fn load_fulfillment_outcome_by_idempotency(
         "#,
     )
     .bind(command.subject.tenant_id)
-    .bind(command.subject.organization_id)
+    .bind(&organization_text)
     .bind(command.subject.user_id)
     .bind(&command.order_id)
     .fetch_optional(&mut **tx)
@@ -12436,6 +12454,22 @@ fn parse_membership_numeric_organization_scope(value: &str) -> i64 {
         .max(0)
 }
 
+/// The organization text a membership row keys `organization_id`/`subject_id` on.
+///
+/// Team rows carry the raw IAM organization subject (`iamorg-<uuid>`); personal
+/// rows carry the numeric scope. Prefer the verified raw subject when the
+/// caller has it and fall back to the numeric scope for personal/legacy rows.
+fn membership_organization_subject_text(
+    organization_subject_id: Option<&str>,
+    organization_scope: i64,
+) -> String {
+    organization_subject_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| organization_scope.to_string())
+}
+
 /// Writes the operator grant to the subscription change log.
 ///
 /// `action` is `activate` for a new term and `renew` for an extension, both of
@@ -14968,5 +15002,18 @@ mod tests {
         assert_eq!(parse_membership_numeric_organization_scope("200001"), 200001);
         assert_eq!(parse_membership_numeric_organization_scope("0"), 0);
         assert_eq!(parse_membership_numeric_organization_scope("  "), 0);
+    }
+
+    #[test]
+    fn fulfillment_organization_text_prefers_the_raw_organization_subject() {
+        assert_eq!(
+            membership_organization_subject_text(
+                Some("iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249"),
+                2904049576270590581
+            ),
+            "iamorg-500e6f87-aca2-4731-b4e3-087f9ecb0249"
+        );
+        assert_eq!(membership_organization_subject_text(None, 200001), "200001");
+        assert_eq!(membership_organization_subject_text(Some("  "), 0), "0");
     }
 }
