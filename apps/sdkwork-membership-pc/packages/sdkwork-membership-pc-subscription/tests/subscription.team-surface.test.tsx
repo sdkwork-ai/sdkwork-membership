@@ -807,6 +807,9 @@ describe("shared subscription catalog team capability", () => {
       );
       expect(second).not.toBeNull();
       fireEvent.click(second as HTMLElement);
+      // Selecting a row only picks the payer; the explicit pay button commits
+      // the choice and switches the session before creating the order.
+      fireEvent.click(screen.getByRole("button", { name: /去支付/u }));
 
       await waitFor(() => {
         expect(startCheckout).toHaveBeenCalledTimes(1);
@@ -818,7 +821,9 @@ describe("shared subscription catalog team capability", () => {
     it("routes a buyer with no organization into enterprise certification", async () => {
       const startEnterpriseCertification = vi.fn();
       const { port, startCheckout } = createFakePort({
-        overview: { ...personalOverview, organizationId: "org-1" },
+        // A truly organization-less account: the overview carries no org scope
+        // either, so no billing organization can be synthesized from it.
+        overview: { ...personalOverview, organizationId: "" },
         memberships: [],
         startEnterpriseCertification,
       });
@@ -886,6 +891,73 @@ describe("shared subscription catalog team capability", () => {
       // [data-team-organization-selector] also matches the bind step and the
       // switch-error notice, so assert on the selector's own option rows instead.
       expect(view.container.querySelectorAll("[data-team-organization-option]")).toHaveLength(0);
+    });
+  });
+
+  describe("renew and upgrade the active team subscription", () => {
+    const activeOverview: SdkworkTeamSubscriptionOverview = {
+      autoAssignSeat: true,
+      expiresAt: "2026-12-31T00:00:00Z",
+      hasSubscription: true,
+      organizationId: "org-1",
+      planId: "plan-1",
+      planName: "Team Pro",
+      planRank: "1",
+      seatPolicy: "strict",
+      seatsAvailable: 0,
+      seatsPurchased: 5,
+      seatsUsed: 0,
+    };
+
+    it("renews the active subscription at its current seat count", async () => {
+      const { port, startCheckout } = createFakePort({ overview: activeOverview });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /续费 \/ 升级/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /续费 5 个席位/u }));
+
+      await waitFor(() => {
+        expect(startCheckout).toHaveBeenCalledWith({
+          action: "renew",
+          packageId: "42",
+          seats: 5,
+        });
+      });
+      await waitFor(() => {
+        expect(openedCheckoutPlanId(view)).toBe("order-9");
+      });
+    });
+
+    it("upgrades to a higher plan at the current seat count", async () => {
+      const { port, startCheckout } = createFakePort({ overview: activeOverview });
+      port.listPackages = vi.fn(async () => [
+        TEAM_PACKAGE,
+        {
+          ...TEAM_PACKAGE,
+          id: "43",
+          name: "Team Scale Monthly",
+          planId: "plan-2",
+          planName: "Team Scale",
+          planRank: "2",
+        },
+      ]);
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /续费 \/ 升级/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /升级到 Team Scale/u }));
+
+      await waitFor(() => {
+        expect(startCheckout).toHaveBeenCalledWith({
+          action: "upgrade",
+          packageId: "43",
+          seats: 5,
+        });
+      });
+      await waitFor(() => {
+        expect(openedCheckoutPlanId(view)).toBe("order-9");
+      });
     });
   });
 });

@@ -38,6 +38,11 @@ export interface SdkworkTeamSubscriptionSummaryProps {
    * without seat-management rights; the CTA is then hidden.
    */
   onBuyMoreSeats?: () => void;
+  /**
+   * Opens the plan cards in renew/upgrade mode for the active subscription.
+   * Omit it when the host must not offer a plan change.
+   */
+  onManagePlan?: () => void;
   overview: SdkworkTeamSubscriptionOverview;
 }
 
@@ -60,6 +65,7 @@ export function SdkworkTeamSubscriptionSummary({
   composition,
   locale,
   onBuyMoreSeats,
+  onManagePlan,
   overview,
 }: SdkworkTeamSubscriptionSummaryProps) {
   const copy = useSdkworkTeamTranslate();
@@ -128,6 +134,11 @@ export function SdkworkTeamSubscriptionSummary({
             <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
             {copy(statusCopy.key, statusCopy.fallback)}
           </span>
+          {onManagePlan ? (
+            <Button onClick={onManagePlan} type="button" variant="secondary">
+              {copy("token_plan.team.manage_plan", "续费 / 升级")}
+            </Button>
+          ) : null}
           {onBuyMoreSeats ? (
             <Button onClick={onBuyMoreSeats} type="button" variant="secondary">
               {copy("token_plan.team.buy_more_seats", "购买更多席位")}

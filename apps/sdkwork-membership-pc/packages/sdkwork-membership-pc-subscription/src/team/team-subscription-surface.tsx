@@ -83,6 +83,7 @@ const ORGANIZATION_NAME_LIMIT = 5;
 
 interface PendingTeamCheckout {
   mode: SdkworkTeamBuyRequest["mode"];
+  action: SdkworkTeamBuyRequest["action"];
   payment: SdkworkTeamCheckoutPayment;
   plan: SdkworkSubscriptionCatalogCheckoutPlan;
 }
@@ -261,6 +262,7 @@ export function SdkworkTeamSubscriptionSurface({
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
   const lastRefreshTokenRef = useRef(refreshToken);
   const [isExpanding, setIsExpanding] = useState(false);
+  const [isRenewing, setIsRenewing] = useState(false);
   const [checkout, setCheckout] = useState<PendingTeamCheckout | null>(null);
   const [organizationNames, setOrganizationNames] = useState<Record<string, string>>({});
   const [isBinding, setIsBinding] = useState(false);
@@ -382,12 +384,16 @@ export function SdkworkTeamSubscriptionSurface({
    */
   const createOrder = useCallback(async (request: SdkworkTeamBuyRequest): Promise<void> => {
     const payment = await port.startCheckout({
-      action: request.mode === "expand" ? "add_seats" : "purchase",
+      // The card derives the order action from the live subscription: a first
+      // purchase opens a subscription, an existing one renews, a higher plan
+      // upgrades it and expansion adds seats.
+      action: request.action,
       packageId: request.packageId,
       seats: request.seats,
     });
     setCheckout({
       mode: request.mode,
+      action: request.action,
       payment,
       plan: {
         audience: "team",
@@ -583,13 +589,19 @@ export function SdkworkTeamSubscriptionSurface({
         return;
       }
       onNotify(
-        checkout.mode === "expand"
+        checkout.action === "add_seats"
           ? copy("token_plan.team.add_seats_success", "席位已增加到团队订阅，现在可以分配给成员。")
-          : copy("token_plan.team.checkout_success", "团队订阅已开通，现在可以为成员分配席位。"),
+          : checkout.action === "renew" || checkout.action === "upgrade"
+            ? copy(
+              "token_plan.team.change_success",
+              "团队订阅已续费或升级，权益已更新。",
+            )
+            : copy("token_plan.team.checkout_success", "团队订阅已开通，现在可以为成员分配席位。"),
         "success",
       );
       setCheckout(null);
       setIsExpanding(false);
+      setIsRenewing(false);
       refresh();
     },
     [checkout, copy, onNotify, refresh],
@@ -802,14 +814,31 @@ export function SdkworkTeamSubscriptionSurface({
                   onBuy={startCheckout}
                   onCancel={() => { setIsExpanding(false) }}
                 />
+              ) : isRenewing ? (
+                <SdkworkTeamPlanCards
+                  currentPlanRank={Number(overview.planRank ?? 0)}
+                  hasActiveSubscription
+                  initialSeats={overview.seatsPurchased}
+                  mode="subscribe"
+                  onBuy={startCheckout}
+                  onCancel={() => { setIsRenewing(false) }}
+                />
               ) : null}
 
               <SdkworkTeamSubscriptionSummary
                 composition={composition}
                 locale={locale}
+                onManagePlan={composition.canManageSeats
+                  && !isExpanding
+                  && !isRenewing
+                  ? () => { setIsRenewing(true) }
+                  : undefined}
                 onBuyMoreSeats={
                   composition.canManageSeats && !isExpanding
-                    ? () => { setIsExpanding(true) }
+                    ? () => {
+                      setIsRenewing(false);
+                      setIsExpanding(true);
+                    }
                     : undefined
                 }
                 overview={overview}

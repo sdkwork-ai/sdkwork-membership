@@ -202,7 +202,7 @@ export interface SdkworkTeamOwnMembership {
  * subscription: it never extends the period (`renew` does that) and never
  * creates a second subscription.
  */
-export type SdkworkTeamCheckoutAction = "purchase" | "add_seats";
+export type SdkworkTeamCheckoutAction = "purchase" | "renew" | "upgrade" | "add_seats";
 
 /** One team checkout start request. */
 export interface SdkworkTeamCheckoutInput {
@@ -213,7 +213,8 @@ export interface SdkworkTeamCheckoutInput {
    * Seat count sent as the order `quantity`.
    *
    * `purchase` sends the total seat count; `add_seats` sends the number of
-   * seats to ADD to the current subscription.
+   * seats to ADD to the current subscription. `renew` and `upgrade` keep the
+   * current licensed seat count, so they send that same total.
    */
   readonly seats: number;
 }

@@ -21,6 +21,7 @@ import {
 } from "./team-plan-pricing";
 import {
   normalizeSdkworkTeamError,
+  type SdkworkTeamCheckoutAction,
   type SdkworkTeamPackage,
   type SdkworkTeamPackageGroup,
   type SdkworkTeamSubscriptionError,
@@ -36,6 +37,15 @@ import {
 export interface SdkworkTeamBuyRequest {
   /** `subscribe` starts the first team subscription; `expand` buys more seats. */
   mode: "expand" | "subscribe";
+  /**
+   * Order action the selected package maps to.
+   *
+   * `purchase` opens a new subscription, `renew` extends the active one,
+   * `upgrade` moves it to a higher plan and `add_seats` grows the licensed
+   * seat pool. The action is derived from the live subscription so the
+   * backend's one-subscription-per-organization rule is honoured.
+   */
+  action: SdkworkTeamCheckoutAction;
   packageId: string;
   packageName: string;
   seats: number;
@@ -59,6 +69,10 @@ export interface SdkworkTeamPlanCardsProps {
    * (`add_seats` with the ADDITIONAL seat count).
    */
   mode: "expand" | "subscribe";
+  /** Whether the organization already holds a team subscription. */
+  hasActiveSubscription?: boolean;
+  /** Current plan rank from the subscription overview, when subscribed. */
+  currentPlanRank?: number;
   /**
    * In expand mode, only the current subscription's plan may be topped up:
    * fulfillment rejects other plan families after payment, so cards for a
@@ -140,6 +154,8 @@ const CYCLE_HINT_COPY: Partial<Record<SdkworkTeamBillingCycle, { fallback: strin
 export function SdkworkTeamPlanCards({
   initialSeats,
   mode,
+  hasActiveSubscription = false,
+  currentPlanRank,
   currentPlanId,
   onBuy,
   onCancel,
@@ -258,7 +274,9 @@ export function SdkworkTeamPlanCards({
           <h2 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">
             {mode === "expand"
               ? copy("token_plan.team.buy_more_seats", "购买更多席位")
-              : copy("token_plan.team.title", "团队订阅")}
+              : hasActiveSubscription
+                ? copy("token_plan.team.plan_title", "续费或升级团队订阅")
+                : copy("token_plan.team.title", "团队订阅")}
           </h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
             {copy("token_plan.team.subtitle", "一个组织、一张账单，席位分配给团队成员。")}
@@ -382,12 +400,24 @@ export function SdkworkTeamPlanCards({
             }
             const isExpanding = mode === "expand";
             const planBounds = resolveTeamSeatBounds(activePackage);
+            // An existing subscription is renewed or upgraded as it is: the
+            // backend keeps `seats_purchased` unchanged for both actions, so a
+            // renewal/upgrade checkout must send exactly the current seat
+            // count. Only `add_seats` changes the licensed pool.
+            const isPlanChange = !isExpanding && hasActiveSubscription;
+            // Do not clamp to the target plan's minimum: the backend rejects a
+            // renewal/upgrade whose quantity differs from seats_purchased. A
+            // card whose minimum is above the current pool is disabled with
+            // guidance to add seats first.
+            const lockedSeats = isPlanChange ? Math.max(1, Math.trunc(initialSeats)) : null;
             // Expanding an existing subscription sells ADDITIONAL seats: the
             // stepper floor is one seat and the default is five (or the plan
             // minimum), never the current seat total.
             const bounds = isExpanding
               ? resolveAdditionalSeatBounds(planBounds)
-              : planBounds;
+              : lockedSeats !== null
+                ? { max: lockedSeats, min: lockedSeats }
+                : planBounds;
             const draft = seatDrafts[group.planId]
               ?? String(
                 isExpanding
@@ -396,7 +426,27 @@ export function SdkworkTeamPlanCards({
               );
             const parsedSeats = parseTeamSeatInput(draft, bounds);
             const seats = clampTeamSeatCount(parsedSeats, bounds);
-            const planLocked = isExpanding && currentPlanId !== undefined && group.planId !== currentPlanId;
+            const isDowngrade = isPlanChange
+              && currentPlanRank !== undefined
+              && currentPlanRank > 0
+              && group.planRank < currentPlanRank;
+            const belowPlanSeatMinimum = isPlanChange
+              && lockedSeats !== null
+              && lockedSeats < planBounds.min;
+            const action: SdkworkTeamCheckoutAction = isExpanding
+              ? "add_seats"
+              : isPlanChange
+                ? (currentPlanRank !== undefined
+                  && currentPlanRank > 0
+                  && group.planRank > currentPlanRank
+                  ? "upgrade"
+                  : "renew")
+                : "purchase";
+            const planLocked = (isExpanding
+              && currentPlanId !== undefined
+              && group.planId !== currentPlanId)
+              || isDowngrade
+              || belowPlanSeatMinimum;
             const draftOutOfBounds = !/^\d+$/.test(draft.trim()) || parsedSeats < bounds.min || parsedSeats > bounds.max;
             const total = computeTeamSeatTotal(activePackage.price, seats);
             const isPurchasing = purchasingPackageId === activePackage.id;
@@ -515,7 +565,17 @@ export function SdkworkTeamPlanCards({
                     id={`team-seat-hint-${group.planId}`}
                     role="status"
                   >
-                    {parsedSeats < bounds.min
+                    {isDowngrade
+                      ? copy(
+                        "token_plan.team.downgrade_hint",
+                        "不能降级到更低档位；请选择更高档位升级，或续费当前套餐。",
+                      )
+                      : belowPlanSeatMinimum
+                        ? copy(
+                          "token_plan.team.upgrade_seats_below_min",
+                          "已购席位数低于该套餐的最低起购数，请先增加席位后再升级。",
+                        )
+                      : parsedSeats < bounds.min
                       ? formatSdkworkTeamCopy(
                         copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
                         { min: String(bounds.min) },
@@ -551,6 +611,21 @@ export function SdkworkTeamPlanCards({
                         "新增席位立即生效，按当前订阅周期内的席位单价计费；订阅周期保持不变。",
                       )}
                   </p>
+                ) : hasActiveSubscription && action !== "purchase" ? (
+                  <p
+                    className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400"
+                    data-team-plan-change-hint
+                  >
+                    {action === "upgrade"
+                      ? copy(
+                        "token_plan.team.upgrade_hint",
+                        "升级到所选套餐档位，已购席位数保持不变。",
+                      )
+                      : copy(
+                        "token_plan.team.renew_hint",
+                        "在当前订阅基础上续期，已购席位数保持不变。",
+                      )}
+                  </p>
                 ) : null}
 
                 <Button
@@ -560,6 +635,7 @@ export function SdkworkTeamPlanCards({
                   onClick={() => {
                     handleBuy({
                       mode,
+                      action,
                       packageId: activePackage.id,
                       packageName: activePackage.name,
                       periodLabel: `${formatSdkworkTeamCopy(
@@ -587,10 +663,20 @@ export function SdkworkTeamPlanCards({
                         copy("token_plan.team.add_seats", "增加 {{seats}} 个席位"),
                         { seats: String(seats) },
                       )
-                      : formatSdkworkTeamCopy(
-                        copy("token_plan.team.buy_seats", "订阅 {{seats}} 个席位"),
-                        { seats: String(seats) },
-                      )}
+                      : action === "upgrade"
+                        ? formatSdkworkTeamCopy(
+                          copy("token_plan.team.upgrade_plan", "升级到 {{plan}}"),
+                          { plan: group.planName },
+                        )
+                        : action === "renew"
+                          ? formatSdkworkTeamCopy(
+                            copy("token_plan.team.renew_seats", "续费 {{seats}} 个席位"),
+                            { seats: String(seats) },
+                          )
+                          : formatSdkworkTeamCopy(
+                            copy("token_plan.team.buy_seats", "订阅 {{seats}} 个席位"),
+                            { seats: String(seats) },
+                          )}
                 </Button>
               </article>
             );
