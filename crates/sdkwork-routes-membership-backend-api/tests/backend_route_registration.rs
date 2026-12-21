@@ -208,8 +208,13 @@ fn admin_team_seat_handlers_scope_by_request_and_principal() {
             handler.contains("admin_membership_subject_from_context(&ctx)"),
             "{handler_name} must take the tenant from the backend principal",
         );
+        // Handlers resolve the target through `resolve_admin_organization_target`,
+        // which validates the requested organization against the principal's
+        // server-resolved scope and then delegates to `require_admin_organization_id`.
+        // Asserting on the stricter helper keeps the explicit-organization rule
+        // while allowing the scope check the handlers now perform.
         assert!(
-            handler.contains("require_admin_organization_id("),
+            handler.contains("resolve_admin_organization_target("),
             "{handler_name} must require an explicit organization id",
         );
         for forbidden in [
@@ -223,6 +228,18 @@ fn admin_team_seat_handlers_scope_by_request_and_principal() {
             );
         }
     }
+    assert!(
+        ADMIN_ROUTER_SOURCE.contains("fn resolve_admin_organization_target("),
+        "the router must keep the organization-scope resolver",
+    );
+    let resolver = ADMIN_ROUTER_SOURCE
+        .split("fn resolve_admin_organization_target(")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(
+        resolver.contains("require_admin_organization_id("),
+        "the organization-scope resolver must still require an explicit organization id",
+    );
 }
 
 /// The angel membership switch and headcount cap are managed from

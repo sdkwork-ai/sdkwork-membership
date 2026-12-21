@@ -313,7 +313,11 @@ fn organization_login_binds_membership_facts_to_its_own_organization() {
         (
             "purchase_refund.rs",
             refund.as_str(),
-            "AND ms.organization_id = CAST($3 AS TEXT)",
+            // A team row keys `organization_id` on the raw IAM subject while a
+            // personal/legacy row carries the numeric scope. The refund snapshot
+            // therefore binds both server-resolved planes; the `ms.id` predicate
+            // above still confines the read to the one subscription.
+            "AND ms.organization_id IN (CAST($3 AS TEXT), CAST($4 AS TEXT))",
         ),
     ] {
         assert!(
@@ -338,6 +342,10 @@ fn plan_rank_and_storage_id_queries_keep_distinct_bindings() {
 
 #[test]
 fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
+    // Normalized source for the multi-line literals below; a CRLF checkout
+    // would otherwise never match a `\n`-joined expectation.
+    let normalized = POSTGRES_SOURCE.replace("\r\n", "\n");
+    let normalized = normalized.as_str();
     // Seat ledger table: created by the baseline and the 0004 migration,
     // removable by the down migration.
     assert!(POSTGRES_BASELINE.contains("CREATE TABLE IF NOT EXISTS membership_seat_assignment"));
@@ -390,8 +398,8 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
     // Repeat assign returns the existing active row under the same
     // subscription+user predicate, and a missing active assignment releases
     // idempotently instead of failing.
-    assert!(POSTGRES_SOURCE.contains(
-        "SELECT CAST(id AS TEXT) AS id, user_id, membership_id, CAST(seat_no AS INTEGER) AS seat_no,\n               CAST(assigned_at AS TEXT) AS assigned_at"
+    assert!(normalized.contains(
+        "CAST(sa.id AS TEXT) AS id,\n            sa.user_id,\n            sa.membership_id,\n            CAST(sa.seat_no AS INTEGER) AS seat_no,\n            CAST(sa.assigned_at AS TEXT) AS assigned_at"
     ));
     assert!(POSTGRES_SOURCE.contains("crate::team_seat_claims::assert_direct_claim("));
     assert!(TEAM_SEAT_CLAIMS_SOURCE.contains("let Some(assignment) = assignment else {"));
@@ -419,7 +427,7 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
 
     // Catalog audience filters on plan, package group, and package rows.
     assert!(POSTGRES_SOURCE.contains("AND ($4 IS NULL OR p.audience = $4)"));
-    assert!(POSTGRES_SOURCE.contains("AND ($6 IS NULL OR g.audience = $6)"));
+    assert!(POSTGRES_SOURCE.contains("AND ($6::text IS NULL OR g.audience = $6)"));
     assert!(POSTGRES_SOURCE.contains("AND p.audience = $"));
     assert!(POSTGRES_SOURCE.contains("AND g.audience = $4"));
 
@@ -1685,7 +1693,10 @@ fn team_seat_policy_blacklist_routes_and_sdk_contracts_are_generated() {
 
 #[test]
 fn commercial_seat_scope_is_enforced_before_counts_policy_access_and_export() {
-    let source = POSTGRES_SOURCE;
+    // Normalize the source line endings: the export wrapper is located by a
+    // multi-line literal split, which a CRLF checkout would never match.
+    let source = POSTGRES_SOURCE.replace("\r\n", "\n");
+    let source = source.as_str();
     assert!(source.contains("visible_team_seat_user_ids("));
     let list_block = source
         .split("async fn load_team_seats(")

@@ -25,9 +25,8 @@ pub use enterprise_service_availability::{
     EnterpriseServiceAvailabilityFuture, EnterpriseServiceAvailabilityPort,
     EnterpriseServiceAvailabilityQuery,
 };
-pub use postgres::{
-    resolve_team_organization_subject_by_scope, PostgresCommerceMembershipStore,
-};
+pub use postgres::PostgresCommerceMembershipStore;
+pub use postgres::resolve_team_organization_subject_by_scope;
 pub use purchase_refund_types::{
     CompensateMembershipPurchaseCommand, CompensateMembershipPurchaseOutcome,
     MembershipPurchaseRefundFuture, MembershipPurchaseRefundPort,
