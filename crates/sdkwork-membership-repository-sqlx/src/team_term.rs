@@ -112,7 +112,7 @@ pub async fn load_current_team_term(
         r#"
         SELECT
             ms.id AS subscription_id,
-            ms.current_period_id AS period_id,
+            mp.id AS period_id,
             ms.version AS subscription_version,
             CAST(ms.seats_purchased AS BIGINT) AS seats_purchased,
             (
@@ -147,7 +147,9 @@ pub async fn load_current_team_term(
         JOIN membership_period mp
           ON mp.tenant_id = ms.tenant_id
          AND mp.subscription_id = ms.id
-         AND mp.id = ms.current_period_id
+         AND mp.status = 'active'
+         AND mp.starts_at <= CAST($4 AS TIMESTAMPTZ)
+         AND mp.ends_at > CAST($4 AS TIMESTAMPTZ)
         LEFT JOIN membership_team_term mt
           ON mt.tenant_id = ms.tenant_id
          AND mt.subscription_id = ms.id

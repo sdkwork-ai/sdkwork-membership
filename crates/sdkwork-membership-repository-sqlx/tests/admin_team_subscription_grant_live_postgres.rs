@@ -342,12 +342,14 @@ async fn seed_team_catalog(pool: &PgPool) {
     sqlx::query(
         "INSERT INTO membership_package
             (id, tenant_id, organization_id, category, audience, external_id, package_no,
-             package_group_id, plan_id, name, price_amount, currency_code, price_unit,
-             seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
-             recurrence_cycle, sort_weight, status, created_at, updated_at)
+            package_group_id, plan_id, name, price_amount, currency_code, price_unit,
+            seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
+            recurrence_cycle, sort_weight, status, created_at, updated_at,
+            seat_credit_monthly_amount, seat_credit_policy_version)
          VALUES ('pkg-team-month', $1, '0', 'token', 'team', $2, 'team-month',
                  'group-team-month', 'plan-team', 'Team Monthly', '99.00', 'CNY', 'seat',
-                 5, 20, 1000, 0, 100, 30, 'month', 0, 'active', NOW(), NOW())",
+                 5, 20, 1000, 0, 100, 30, 'month', 0, 'active', NOW(), NOW(),
+                 2000, 'team-credit-v1')",
     )
     .bind(TENANT.to_string())
     .bind(PACKAGE_EXTERNAL_ID)
@@ -557,12 +559,14 @@ async fn operator_grant_refuses_to_overwrite_a_running_subscription() {
     sqlx::query(
         "INSERT INTO membership_package
             (id, tenant_id, organization_id, category, audience, external_id, package_no,
-             package_group_id, plan_id, name, price_amount, currency_code, price_unit,
-             seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
-             recurrence_cycle, sort_weight, status, created_at, updated_at)
+            package_group_id, plan_id, name, price_amount, currency_code, price_unit,
+            seat_min, seat_max, seat_points_amount, point_amount, discount, duration_days,
+            recurrence_cycle, sort_weight, status, created_at, updated_at,
+            seat_credit_monthly_amount, seat_credit_policy_version)
          VALUES ('pkg-team-pro', $1, '0', 'token', 'team', 1002, 'team-pro',
                  'group-team-month', 'plan-team-pro', 'Team Pro', '199.00', 'CNY', 'seat',
-                 5, 20, 2000, 0, 100, 30, 'month', 1, 'active', NOW(), NOW())",
+                 5, 20, 2000, 0, 100, 30, 'month', 1, 'active', NOW(), NOW(),
+                 2000, 'team-credit-v1')",
     )
     .bind(TENANT.to_string())
     .execute(&pool)
@@ -853,4 +857,265 @@ async fn operator_seat_expansion_adds_seats_and_prorates_current_cycle_credits()
     .await
     .expect("final seats_purchased");
     assert_eq!(final_seats, 8);
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_renewal_keeps_live_period_and_allows_immediate_expansion() {
+    let (pool, _legacy_store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+    sqlx::raw_sql(include_str!(
+        "../../../../sdkwork-account/database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline in the isolated schema");
+    let store = store_with_team_credit_settlement(&pool);
+
+    let opened = store
+        .grant_admin_team_subscription(grant_command("renew-open", 5, false))
+        .await
+        .expect("open the initial team subscription");
+    let (original_period_id, original_expires_at): (String, String) = sqlx::query_as(
+        "SELECT current_period_id, CAST(expires_at AS TEXT)
+         FROM membership_subscription
+         WHERE id = $1 AND tenant_id = CAST($2 AS TEXT)",
+    )
+    .bind(&opened.subscription_id)
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("load the initial subscription period");
+
+    let extended = store
+        .grant_admin_team_subscription(grant_command("renew-extend", 5, true))
+        .await
+        .expect("extend the running team subscription");
+    assert_eq!(extended.subscription_id, opened.subscription_id);
+    assert!(
+        extended.expires_at > original_expires_at,
+        "renewal must extend the subscription expiry"
+    );
+
+    let current_period_id: String = sqlx::query_scalar(
+        "SELECT current_period_id
+         FROM membership_subscription
+         WHERE id = $1 AND tenant_id = CAST($2 AS TEXT)",
+    )
+    .bind(&extended.subscription_id)
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("load the renewed subscription pointer");
+    assert_eq!(
+        current_period_id, original_period_id,
+        "a future renewal period must not replace the live licensed period"
+    );
+
+    let period_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM membership_period
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count the original and renewed periods");
+    assert_eq!(period_count, 2, "renewal must persist its own period");
+
+    let term_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM membership_team_term
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND seat_credit_monthly_amount = 2000
+           AND seat_credit_policy_version = 'team-credit-v1'",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count complete team term snapshots");
+    assert_eq!(term_count, 2, "every period must keep its immutable policy snapshot");
+
+    let expanded = store
+        .expand_admin_team_subscription_seats(operator_expand_command("renew-expand", 2))
+        .await
+        .expect("expansion immediately after renewal must target the live period");
+    assert_eq!(expanded.seats_purchased, 7);
+    let expansion_posting: (String, i64) = sqlx::query_as(
+        "SELECT status, amount FROM membership_team_credit_posting
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND kind = 'expansion'",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("post-renewal expansion must persist its credit obligation");
+    assert_eq!(expansion_posting.0, "posted");
+    assert!(expansion_posting.1 > 0);
+
+    // At the renewal boundary the lifecycle sweep promotes the purchased
+    // future period and closes the superseded period.
+    let next_period_id: String = sqlx::query_scalar(
+        "SELECT id FROM membership_period
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND id <> $3
+         ORDER BY starts_at ASC LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .bind(&original_period_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load the purchased future period");
+    sqlx::query(
+        "UPDATE membership_period
+         SET ends_at = NOW() - INTERVAL '1 second'
+         WHERE tenant_id = CAST($1 AS TEXT) AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(&original_period_id)
+    .execute(&pool)
+    .await
+    .expect("move the superseded period into the past");
+    sqlx::query(
+        "UPDATE membership_period
+         SET starts_at = NOW() - INTERVAL '1 second', ends_at = NOW() + INTERVAL '29 days'
+         WHERE tenant_id = CAST($1 AS TEXT) AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(&next_period_id)
+    .execute(&pool)
+    .await
+    .expect("move the purchased period into the live window");
+    sqlx::query(
+        "UPDATE membership_subscription
+         SET expires_at = NOW() + INTERVAL '29 days'
+         WHERE tenant_id = CAST($1 AS TEXT) AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .execute(&pool)
+    .await
+    .expect("align subscription expiry with the purchased period");
+
+    let sweep = store
+        .expire_due_memberships()
+        .await
+        .expect("run the lifecycle sweep at the renewal boundary");
+    assert!(!sweep.skipped);
+    let promoted_period_id: String = sqlx::query_scalar(
+        "SELECT current_period_id FROM membership_subscription
+         WHERE tenant_id = CAST($1 AS TEXT) AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(&extended.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load the promoted current period");
+    assert_eq!(promoted_period_id, next_period_id);
+    let superseded_status: String = sqlx::query_scalar(
+        "SELECT status FROM membership_period
+         WHERE tenant_id = CAST($1 AS TEXT) AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(&original_period_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load the superseded period status");
+    assert_eq!(superseded_status, "expired");
+}
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn operator_expansion_recovers_an_exhausted_team_credit_wallet() {
+    let (pool, _legacy_store) = isolated_store().await;
+    seed_team_catalog(&pool).await;
+    sqlx::raw_sql(include_str!(
+        "../../../../sdkwork-account/database/ddl/baseline/postgres/0001_account_baseline.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply account baseline in the isolated schema");
+    let store = store_with_team_credit_settlement(&pool);
+    let opened = store
+        .grant_admin_team_subscription(grant_command("exhausted-open", 5, false))
+        .await
+        .expect("open the funded team subscription");
+    sqlx::query(
+        "UPDATE acct_token_bank_lot
+         SET remaining_amount = 0, reserved_amount = 0
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .expect("exhaust the organization's team Credits");
+
+    let denied = store
+        .assign_team_seat(AssignTeamSeatCommand {
+            scope: AppMembershipTeamScope {
+                tenant_id: TENANT.to_string(),
+                organization_id: ORGANIZATION.to_owned(),
+                user_id: OPERATOR_USER.to_string(),
+            },
+            target_user_id: OWNER_USER.to_string(),
+            requested_at: current_timestamp_string(),
+        })
+        .await
+        .expect_err("an exhausted wallet must refuse a new seat");
+    assert!(
+        denied
+            .message()
+            .contains("enterprise_service_unavailable: no_usable_token_bank_credits"),
+        "{}",
+        denied.message()
+    );
+
+    let expanded = store
+        .expand_admin_team_subscription_seats(operator_expand_command("exhausted-expand", 2))
+        .await
+        .expect("admin expansion must add prorated Credits to an exhausted wallet");
+    assert_eq!(expanded.seats_purchased, 7);
+    let usable_lot: i64 = sqlx::query_scalar(
+        "SELECT CAST(COALESCE(SUM(remaining_amount - reserved_amount), 0) AS BIGINT)
+         FROM acct_token_bank_lot
+         WHERE tenant_id = $1 AND source_type = 'team_seat_credit'
+           AND status = 1
+           AND (expires_at IS NULL OR expires_at > NOW())
+           AND remaining_amount > reserved_amount",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .expect("usable Credits after admin expansion");
+    assert!(usable_lot > 0, "admin expansion must restore usable Credits");
+
+    let assigned = store
+        .assign_team_seat(AssignTeamSeatCommand {
+            scope: AppMembershipTeamScope {
+                tenant_id: TENANT.to_string(),
+                organization_id: ORGANIZATION.to_owned(),
+                user_id: OPERATOR_USER.to_string(),
+            },
+            target_user_id: OWNER_USER.to_string(),
+            requested_at: current_timestamp_string(),
+        })
+        .await
+        .expect("seat assignment must succeed after the operator rescues Credits");
+    assert_eq!(assigned.seat_no, 1);
+
+    let audit: (String, String) = sqlx::query_as(
+        "SELECT action, reason FROM membership_change_log
+         WHERE tenant_id = CAST($1 AS TEXT) AND subscription_id = $2
+           AND reason = 'admin_team_seat_expansion'
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(&opened.subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("exhausted-wallet rescue audit");
+    assert_eq!(audit.0, "seat_purchase");
+    assert_eq!(audit.1, "admin_team_seat_expansion");
 }

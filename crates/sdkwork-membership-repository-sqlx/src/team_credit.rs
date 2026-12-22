@@ -241,7 +241,7 @@ async fn load_team_credit_subscription(
             ms.tenant_id, ms.id AS subscription_id,
             CASE WHEN ms.subject_id <> '' THEN ms.subject_id ELSE ms.organization_id END
                 AS organization_id,
-            ms.current_period_id, CAST(ms.seats_purchased AS BIGINT) AS seats_purchased,
+            mp.id AS current_period_id, CAST(ms.seats_purchased AS BIGINT) AS seats_purchased,
             TO_CHAR(ms.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                 AS starts_at,
             TO_CHAR(ms.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
@@ -252,7 +252,9 @@ async fn load_team_credit_subscription(
         JOIN membership_period mp
           ON mp.tenant_id = ms.tenant_id
          AND mp.subscription_id = ms.id
-         AND mp.id = ms.current_period_id
+         AND mp.status = 'active'
+         AND mp.starts_at <= CAST($3 AS TIMESTAMPTZ)
+         AND mp.ends_at > CAST($3 AS TIMESTAMPTZ)
         LEFT JOIN membership_team_term mt
           ON mt.tenant_id = ms.tenant_id
          AND mt.subscription_id = ms.id
@@ -1240,7 +1242,9 @@ pub async fn ensure_due_team_credit_cycles(
         JOIN membership_period mp
           ON mp.tenant_id = ms.tenant_id
          AND mp.subscription_id = ms.id
-         AND mp.id = ms.current_period_id
+         AND mp.status = 'active'
+         AND mp.starts_at <= CAST($1 AS TIMESTAMPTZ)
+         AND mp.ends_at > CAST($1 AS TIMESTAMPTZ)
         JOIN membership_team_term mt
           ON mt.tenant_id = ms.tenant_id
          AND mt.subscription_id = ms.id

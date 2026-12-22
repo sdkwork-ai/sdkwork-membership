@@ -7836,7 +7836,16 @@ async fn persist_membership_subscription(
             SET plan_id = $1,
                 plan_version_id = $2,
                 package_id = $3,
-                current_period_id = $4,
+                -- A running-term renewal buys a future period: keep pointing
+                -- at the period that currently licenses seats until the new
+                -- period actually starts. The lifecycle sweep promotes it at
+                -- the boundary. A renewal after expiry starts now and switches
+                -- immediately.
+                current_period_id = CASE
+                    WHEN $6 AND CAST($7 AS TIMESTAMPTZ) > CAST($11 AS TIMESTAMPTZ)
+                        THEN current_period_id
+                    ELSE $4
+                END,
                 source_order_id = $5,
                 status = 'pending_activation',
                 starts_at = CASE WHEN $6 THEN starts_at ELSE $7::timestamptz END,
@@ -8442,6 +8451,66 @@ async fn expire_due_memberships_in_tx(
         )
     })?;
     let now = current_timestamp_string();
+    // Renewals purchase the next period while the current one is still
+    // running. Promote the subscription pointer only when that next period
+    // actually starts, so current-term readers (expansion, shrink, credits)
+    // never observe a future period as the active licensed term.
+    sqlx::query(
+        r#"
+        WITH promotable AS (
+            SELECT ms.id, ms.tenant_id, ms.version, p.id AS next_period_id
+            FROM membership_subscription ms
+            JOIN membership_period p
+              ON p.tenant_id = ms.tenant_id
+             AND p.subscription_id = ms.id
+             AND p.status = 'active'
+             AND p.starts_at <= CAST($1 AS TIMESTAMPTZ)
+             AND p.ends_at > CAST($1 AS TIMESTAMPTZ)
+            WHERE ms.status = 'active'
+              AND p.id IS DISTINCT FROM ms.current_period_id
+        )
+        UPDATE membership_subscription ms
+        SET current_period_id = promotable.next_period_id,
+            version = ms.version + 1,
+            updated_at = CAST($1 AS TIMESTAMPTZ)
+        FROM promotable
+        WHERE ms.id = promotable.id
+          AND ms.tenant_id = promotable.tenant_id
+          AND ms.version = promotable.version
+        "#,
+    )
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to promote due membership period", error))?;
+    // Once the next period is current, the superseded active period has
+    // ended; close it so period reads reflect the single licensed term.
+    sqlx::query(
+        r#"
+        UPDATE membership_period p
+        SET status = 'expired', updated_at = CAST($1 AS TIMESTAMPTZ)
+        WHERE p.status = 'active'
+          AND p.ends_at <= CAST($1 AS TIMESTAMPTZ)
+          AND EXISTS (
+              SELECT 1
+              FROM membership_subscription ms
+              JOIN membership_period current_period
+                ON current_period.tenant_id = ms.tenant_id
+               AND current_period.id = ms.current_period_id
+              WHERE ms.tenant_id = p.tenant_id
+                AND ms.id = p.subscription_id
+                AND ms.status = 'active'
+                AND current_period.id <> p.id
+                AND current_period.status = 'active'
+                AND current_period.starts_at <= CAST($1 AS TIMESTAMPTZ)
+                AND current_period.ends_at > CAST($1 AS TIMESTAMPTZ)
+          )
+        "#,
+    )
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| store_error("failed to expire superseded membership period", error))?;
     let due_rows = sqlx::query(
         r#"
         SELECT m.id, m.tenant_id, m.organization_id, m.owner_user_id, m.plan_id,
