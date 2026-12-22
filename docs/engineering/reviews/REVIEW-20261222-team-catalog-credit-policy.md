@@ -61,3 +61,13 @@ columns itself, masking the seed defect.
 
 Production repair backup: `/home/ubuntu/backups/team-credit-policy-20261222T024242Z/`
 on `api.birdcoder.com`.
+
+## Residual risk
+
+Subscriptions granted before the catalog policy existed may already carry the
+legacy `benefit-daily-points` entitlement/account in addition to the newly
+issued Token Bank Credits. The production repair intentionally did not revoke
+that already-granted historical membership entitlement; it is a separate
+ledger. If product requires a single credit ledger for backfilled
+subscriptions, reconcile or revoke the legacy grant as an explicit operator
+decision rather than as part of this outage fix.
