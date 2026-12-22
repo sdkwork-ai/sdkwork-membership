@@ -310,7 +310,7 @@ pub(crate) async fn shrink_team_subscription(
         SELECT
             ms.id, ms.version AS subscription_version,
             CAST(ms.seats_purchased AS BIGINT) AS seats_purchased,
-            ms.current_period_id, ms.status AS subscription_status,
+            ms.status AS subscription_status,
             mp.id AS period_id,
             ms.organization_id AS subscription_organization_id,
             TO_CHAR(ms.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
@@ -328,7 +328,9 @@ pub(crate) async fn shrink_team_subscription(
         JOIN membership_period mp
           ON mp.tenant_id = ms.tenant_id
          AND mp.subscription_id = ms.id
-         AND mp.id = ms.current_period_id
+         AND mp.status = 'active'
+         AND mp.starts_at <= CAST($4 AS TIMESTAMPTZ)
+         AND mp.ends_at > CAST($4 AS TIMESTAMPTZ)
         LEFT JOIN membership_team_term mt
           ON mt.tenant_id = ms.tenant_id
          AND mt.subscription_id = ms.id
@@ -347,6 +349,7 @@ pub(crate) async fn shrink_team_subscription(
     .bind(&tenant_id)
     .bind(&subscription_id)
     .bind(&organization_id)
+    .bind(&command.accepted_at)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|error| {
@@ -373,7 +376,6 @@ pub(crate) async fn shrink_team_subscription(
         || accepted_at < period_start
         || accepted_at >= period_end
         || accepted_at >= subscription_end
-        || text(&row, "current_period_id") != text(&row, "period_id")
     {
         return Err(CommerceServiceError::conflict(
             "team_subscription_inactive: team shrink requires an active current paid term",
@@ -412,7 +414,7 @@ pub(crate) async fn shrink_team_subscription(
     )
     .bind(&tenant_id)
     .bind(&subscription_id)
-    .bind(&text(&row, "current_period_id"))
+    .bind(&text(&row, "period_id"))
     .bind(&command.accepted_at)
     .fetch_all(&mut *tx)
     .await
@@ -545,7 +547,6 @@ pub(crate) async fn shrink_team_subscription(
         WHERE id = $3
           AND tenant_id = CAST($4 AS TEXT)
           AND version = $5
-          AND current_period_id = $6
           AND status = 'active'
         "#,
     )
@@ -554,7 +555,6 @@ pub(crate) async fn shrink_team_subscription(
     .bind(&subscription_id)
     .bind(&tenant_id)
     .bind(command.expected_version)
-    .bind(&text(&row, "current_period_id"))
     .execute(&mut *tx)
     .await
     .map_err(|error| {
@@ -597,7 +597,7 @@ pub(crate) async fn shrink_team_subscription(
     .bind(&tenant_id)
     .bind(&organization_id)
     .bind(&subscription_id)
-    .bind(&text(&row, "current_period_id"))
+    .bind(&text(&row, "period_id"))
     .bind(previous_seats)
     .bind(occupied_seats)
     .bind(floor_seats)

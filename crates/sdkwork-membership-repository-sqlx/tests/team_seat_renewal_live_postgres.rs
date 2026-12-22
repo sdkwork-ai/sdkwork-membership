@@ -2794,3 +2794,121 @@ async fn renewal_closes_suspended_grant_when_member_left_department() {
     .expect("count renewal-created seats");
     assert_eq!(0, introduced, "renewal must not allocate a new seat");
 }
+
+#[tokio::test]
+#[ignore = "requires SDKWORK_DATABASE_TEST_POSTGRES_URL"]
+async fn shrink_uses_the_covering_period_before_lifecycle_promotion() {
+    let (pool, store, _directory) = isolated_store(&["2"]).await;
+    seed_team_catalog(&pool).await;
+    let opened = store
+        .grant_admin_team_subscription(grant_command("boundary-shrink-open", 8, false))
+        .await
+        .expect("open the team subscription");
+    let subscription_id = opened.subscription_id.clone();
+    store
+        .grant_admin_team_subscription(grant_command("boundary-shrink-renew", 8, true))
+        .await
+        .expect("renew into a future period");
+    let periods: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, status
+         FROM membership_period
+         WHERE tenant_id = $1 AND subscription_id = $2
+         ORDER BY starts_at ASC, id ASC",
+    )
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .fetch_all(&pool)
+    .await
+    .expect("load the two renewal periods");
+    assert_eq!(periods.len(), 2);
+    let live_period = periods[0].0.clone();
+    let next_period = periods[1].0.clone();
+    let accepted_at = current_timestamp_string();
+    // Simulate the renewal boundary before the lifecycle sweep runs: the new
+    // period covers `accepted_at`, while the pointer still names the old one.
+    sqlx::query(
+        "UPDATE membership_period
+         SET starts_at = CAST($1 AS TIMESTAMPTZ) - INTERVAL '30 days',
+             ends_at = CAST($1 AS TIMESTAMPTZ) - INTERVAL '1 hour'
+         WHERE tenant_id = $2 AND subscription_id = $3 AND id = $4",
+    )
+    .bind(&accepted_at)
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .bind(&live_period)
+    .execute(&pool)
+    .await
+    .expect("move the old period behind the boundary");
+    sqlx::query(
+        "UPDATE membership_period
+         SET starts_at = CAST($1 AS TIMESTAMPTZ) - INTERVAL '1 hour',
+             ends_at = CAST($1 AS TIMESTAMPTZ) + INTERVAL '29 days'
+         WHERE tenant_id = $2 AND subscription_id = $3 AND id = $4",
+    )
+    .bind(&accepted_at)
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .bind(&next_period)
+    .execute(&pool)
+    .await
+    .expect("move the next period across the boundary");
+    sqlx::query(
+        "UPDATE membership_subscription
+         SET expires_at = CAST($1 AS TIMESTAMPTZ) + INTERVAL '29 days',
+             version = version + 1
+         WHERE tenant_id = $2 AND id = $3",
+    )
+    .bind(&accepted_at)
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .execute(&pool)
+    .await
+    .expect("extend the subscription through the next period");
+    let pointer: String = sqlx::query_scalar(
+        "SELECT current_period_id FROM membership_subscription
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read the not-yet-promoted pointer");
+    assert_eq!(pointer, live_period);
+    let version: i64 = sqlx::query_scalar(
+        "SELECT version FROM membership_subscription
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(TENANT.to_string())
+    .bind(&subscription_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read the version at the boundary");
+
+    let shrunk = AppMembershipStore::shrink_team_subscription(
+        &store,
+        TeamSubscriptionShrinkCommand {
+            scope: team_scope(),
+            subscription_id: subscription_id.clone(),
+            expected_version: version,
+            target_seats: 5,
+            idempotency_key: "boundary-shrink".to_owned(),
+            accepted_at: accepted_at.clone(),
+            handling_ref: None,
+            future_periods: Vec::new(),
+        },
+    )
+    .await
+    .expect("shrink must resolve the period covering accepted_at, not the stale pointer");
+    assert_eq!(shrunk.target_seats, 5);
+    let shrink_id = shrunk.shrink_id.expect("committed shrink receipt");
+    let receipt_period: String = sqlx::query_scalar(
+        "SELECT period_id FROM membership_team_seat_shrink
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(TENANT.to_string())
+    .bind(&shrink_id)
+    .fetch_one(&pool)
+    .await
+    .expect("load the shrink receipt period");
+    assert_eq!(receipt_period, next_period);
+}

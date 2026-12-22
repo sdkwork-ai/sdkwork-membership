@@ -6534,6 +6534,7 @@ async fn add_purchased_seats_by_order(
         &expansion.organization_subject_id,
         &plan_storage_id,
         &package.storage_id,
+        &command.paid_at,
     )
     .await?;
     let current_term = crate::team_term::load_current_team_term(
@@ -6600,7 +6601,6 @@ async fn add_purchased_seats_by_order(
           AND subject_type = 'organization'
           AND status = 'active'
           AND version = $5
-          AND current_period_id = $6
         "#,
     )
     .bind(expansion.seats)
@@ -6608,7 +6608,6 @@ async fn add_purchased_seats_by_order(
     .bind(&subscription.subscription_id)
     .bind(command.subject.tenant_id)
     .bind(expansion.quote.subscription_version)
-    .bind(&expansion.quote.period_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| store_error("failed to expand membership subscription seats", error))?;
@@ -6672,13 +6671,24 @@ async fn load_seat_expansion_subscription(
     organization_subject_id: &str,
     plan_storage_id: &str,
     package_storage_id: &str,
+    at: &str,
 ) -> AppMembershipResult<SeatExpansionSubscription> {
     let row = sqlx::query(
         r#"
         SELECT
             ms.id AS subscription_id,
             ms.version AS subscription_version,
-            COALESCE(ms.current_period_id, '') AS current_period_id,
+            COALESCE((
+                SELECT mp.id
+                FROM membership_period mp
+                WHERE mp.tenant_id = ms.tenant_id
+                  AND mp.subscription_id = ms.id
+                  AND mp.status = 'active'
+                  AND mp.starts_at <= CAST($5 AS TIMESTAMPTZ)
+                  AND mp.ends_at > CAST($5 AS TIMESTAMPTZ)
+                ORDER BY mp.starts_at DESC, mp.id DESC
+                LIMIT 1
+            ), '') AS current_period_id,
             ms.plan_id AS plan_storage_id,
             COALESCE(ms.package_id, '') AS package_storage_id,
             CAST(COALESCE(ms.seats_purchased, 0) AS INTEGER) AS seats_purchased
@@ -6697,6 +6707,7 @@ async fn load_seat_expansion_subscription(
     .bind(organization_subject_id)
     .bind(plan_storage_id)
     .bind(package_storage_id)
+    .bind(at.trim())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {
@@ -12363,7 +12374,17 @@ async fn grant_admin_team_subscription(
                 "team_subscription_pending_activation: the organization already has a paid subscription awaiting activation",
             ));
         }
-        let still_running = current_expires_at.as_str() > requested_at.as_str();
+        // Compare canonical instants, not text: `CAST(timestamptz AS TEXT)`
+        // carries a short offset while command timestamps may be second-
+        // precision UTC without one. Text ordering can misclassify the exact
+        // expiry second and enter the fresh-grant branch for a live term.
+        let still_running = match (
+            crate::team_term::parse_team_term_timestamp(&current_expires_at),
+            crate::team_term::parse_team_term_timestamp(&requested_at),
+        ) {
+            (Some(expires_at), Some(requested_at)) => expires_at > requested_at,
+            _ => current_expires_at.as_str() > requested_at.as_str(),
+        };
         // `extend_existing` on a term that already passed its grace deadline is
         // the operator restoration path: reuse the same subscription (and its
         // suspended seat ledger) instead of opening a parallel term. A fresh
@@ -15365,8 +15386,11 @@ mod tests {
             .expect("new-subscription fulfilment path");
         assert!(branch < subscription_path);
 
-        // The increment only grows `seats_purchased`; the period, the current
-        // period id and `seats_used` are never rewritten.
+        // The increment only grows `seats_purchased`; the period, the pointer
+        // column and `seats_used` are never rewritten. The licensed period is
+        // derived by time at the paid instant and matched to the immutable
+        // current-term quote, so a renewal-boundary promotion cannot make a
+        // valid paid expansion fail on the not-yet-promoted pointer column.
         assert!(source.contains("SET seats_purchased = seats_purchased + $1,"));
         let increment = source
             .find("SET seats_purchased = seats_purchased + $1,")
@@ -15385,7 +15409,9 @@ mod tests {
         assert!(source.contains("AND subject_type = 'organization'"));
         assert!(update_tail.contains("AND status = 'active'"));
         assert!(update_tail.contains("AND version = $5"));
-        assert!(update_tail.contains("AND current_period_id = $6"));
+        assert!(!update_tail.contains("current_period_id"));
+        assert!(source.contains("subscription.current_period_id != expansion.quote.period_id"));
+        assert!(source.contains("mp.starts_at <= CAST($5 AS TIMESTAMPTZ)"));
         // Plan/package compatibility is verified before the increment.
         assert!(source.contains(
             "subscription_plan_id != plan_storage_id && subscription_package_id != package_storage_id"

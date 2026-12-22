@@ -616,6 +616,15 @@ export function SdkworkTeamSubscriptionSurface({
   // shows the plan cards (first purchase) or the bind step (after payment)
   // instead of the organization-scoped summary.
   const isUnbound = overview ? isSdkworkTeamSubscriptionUnbound(overview) : false;
+  // Only a genuinely active paid term can be expanded. An expired or
+  // grace-period subscription may be renewed/upgraded, but `add_seats` is
+  // rejected by the backend until the term is active again.
+  const teamStatus = overview?.status ?? "active";
+  const canExpandSubscription = teamStatus === "active";
+  const canRenewOrUpgradeSubscription =
+    teamStatus === "active"
+    || teamStatus === "grace_period"
+    || teamStatus === "expired";
   const viewerRoleCopy = teamOrganizationRoleLabelKey(composition?.viewerRole);
   const roleCopy = ROLE_COPY[composition?.viewerRole ?? ""] ?? viewerRoleCopy ?? null;
   const organizationName = composition?.organizationName?.trim()
@@ -829,12 +838,13 @@ export function SdkworkTeamSubscriptionSurface({
                 composition={composition}
                 locale={locale}
                 onManagePlan={composition.canManageSeats
+                  && canRenewOrUpgradeSubscription
                   && !isExpanding
                   && !isRenewing
                   ? () => { setIsRenewing(true) }
                   : undefined}
                 onBuyMoreSeats={
-                  composition.canManageSeats && !isExpanding
+                  composition.canManageSeats && canExpandSubscription && !isExpanding
                     ? () => {
                       setIsRenewing(false);
                       setIsExpanding(true);

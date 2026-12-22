@@ -959,5 +959,16 @@ describe("shared subscription catalog team capability", () => {
         expect(openedCheckoutPlanId(view)).toBe("order-9");
       });
     });
+
+    it("offers renewal but not expansion for an expired subscription", async () => {
+      const { port } = createFakePort({
+        overview: { ...activeOverview, status: "expired" },
+      });
+      renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      expect(await screen.findByRole("button", { name: /续费 \/ 升级/u })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /购买更多席位/u })).toBeNull();
+    });
   });
 });
