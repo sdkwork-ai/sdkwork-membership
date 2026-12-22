@@ -493,11 +493,14 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
     assert!(TEAM_SEED.contains("plan-team-starter"));
     assert!(TEAM_SEED.contains("'seat'"));
     assert!(TEAM_SEED.contains("seat_points_amount"));
+    assert!(TEAM_SEED.contains("seat_credit_monthly_amount"));
+    assert!(TEAM_SEED.contains("seat_credit_policy_version"));
+    assert!(TEAM_SEED.contains("team-credit-v1"));
 }
 
 /// Parses every `audience = 'team'` package tuple from the seed:
-/// `(package id, price, seat points)`.
-fn team_seed_package_rows() -> Vec<(String, i64, i64)> {
+/// `(package id, price, seat points, monthly seat Credits, policy version)`.
+fn team_seed_package_rows() -> Vec<(String, i64, i64, i64, String)> {
     // Scope the scan to the `membership_package` INSERT: package-group rows also
     // carry `package-` ids but never sell points.
     let block = TEAM_SEED
@@ -533,7 +536,28 @@ fn team_seed_package_rows() -> Vec<(String, i64, i64)> {
             .expect("team package seed row must carry seat_points_amount")
             .parse::<i64>()
             .expect("team package seat_points_amount must be an integer");
-        rows.push((format!("package-{id}"), price, seat_points));
+        let mut tail = tuple.rsplit(", ");
+        let policy_literal = tail
+            .next()
+            .expect("team package seed row must carry seat_credit_policy_version");
+        let monthly_credit_literal = tail
+            .next()
+            .expect("team package seed row must carry seat_credit_monthly_amount");
+        let policy_version = policy_literal
+            .trim()
+            .trim_matches('\'')
+            .to_owned();
+        let monthly_credit = monthly_credit_literal
+            .trim()
+            .parse::<i64>()
+            .expect("team package seat_credit_monthly_amount must be an integer");
+        rows.push((
+            format!("package-{id}"),
+            price,
+            seat_points,
+            monthly_credit,
+            policy_version,
+        ));
     }
     rows
 }
@@ -549,7 +573,7 @@ fn team_packages_grant_ten_points_per_cny_of_price() {
         12,
         "the team catalog sells 4 billing cycles × 3 plans",
     );
-    for (package_id, price, seat_points) in &rows {
+    for (package_id, price, seat_points, _, _) in &rows {
         assert_eq!(
             *seat_points,
             *price * 10,
@@ -574,9 +598,30 @@ fn team_packages_grant_ten_points_per_cny_of_price() {
     ] {
         let row = rows
             .iter()
-            .find(|(id, _, _)| id.as_str() == package_id)
+            .find(|(id, _, _, _, _)| id.as_str() == package_id)
             .unwrap_or_else(|| panic!("missing team package {package_id}"));
         assert_eq!(row.2, expected, "{package_id} seat_points_amount");
+    }
+}
+
+#[test]
+fn team_packages_publish_a_monthly_seat_credit_policy() {
+    // A team package without both policy columns creates an active seat
+    // subscription with no team-Credit cycle/posting. The availability gate
+    // then rejects the first seat allocation with
+    // `enterprise_service_unavailable: no_usable_token_bank_credits`. Keep the
+    // sellable team catalog complete so a fresh seed cannot reproduce that state.
+    let rows = team_seed_package_rows();
+    assert_eq!(rows.len(), 12, "all sellable team packages must be covered");
+    for (package_id, _, _, monthly_credit, policy_version) in &rows {
+        assert_eq!(
+            *monthly_credit, 2000,
+            "{package_id}: monthly seat Credits must be configured",
+        );
+        assert_eq!(
+            policy_version, "team-credit-v1",
+            "{package_id}: seat credit policy version must be configured",
+        );
     }
 }
 
