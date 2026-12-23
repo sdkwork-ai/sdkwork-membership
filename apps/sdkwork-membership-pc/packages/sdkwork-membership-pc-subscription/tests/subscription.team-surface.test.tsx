@@ -1040,6 +1040,32 @@ describe("shared subscription catalog team capability", () => {
       expect(startCheckout).not.toHaveBeenCalled();
     });
 
+    it("offers a way back to the overview from renew/upgrade and seat expansion", async () => {
+      const { port } = createFakePort({ overview: activeOverview });
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /续费 \/ 升级/u }));
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-plan-cards]")).not.toBeNull();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /返回订阅概览/u }));
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-plan-cards]")).toBeNull();
+      });
+      expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /购买更多席位/u }));
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-plan-cards]")).not.toBeNull();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /返回订阅概览/u }));
+      await waitFor(() => {
+        expect(view.container.querySelector("[data-team-plan-cards]")).toBeNull();
+      });
+      expect(view.container.querySelector("[data-team-subscription-summary]")).not.toBeNull();
+    });
+
     it("offers renewal but not expansion for an expired subscription", async () => {
       const { port } = createFakePort({
         overview: { ...activeOverview, status: "expired" },

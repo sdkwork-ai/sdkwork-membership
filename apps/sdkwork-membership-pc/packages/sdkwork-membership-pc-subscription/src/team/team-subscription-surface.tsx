@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Building2, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Building2, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
 
 import type {
@@ -261,6 +261,7 @@ export function SdkworkTeamSubscriptionSurface({
   const copy = useSdkworkTeamTranslate();
   const { bootstrap, refresh, replaceOverview, state } = useTeamPlanController();
   const lastRefreshTokenRef = useRef(refreshToken);
+  const planModeTopRef = useRef<HTMLDivElement | null>(null);
   const [isExpanding, setIsExpanding] = useState(false);
   const [isRenewing, setIsRenewing] = useState(false);
   const [checkout, setCheckout] = useState<PendingTeamCheckout | null>(null);
@@ -300,6 +301,16 @@ export function SdkworkTeamSubscriptionSurface({
     lastRefreshTokenRef.current = refreshToken;
     refresh();
   }, [refresh, refreshToken]);
+
+  // Entering renew/upgrade or seat expansion swaps the plan cards in above the
+  // summary. Bring their back control into view so the mode never looks like a
+  // dead-end page reached without a way out.
+  useEffect(() => {
+    if (!isExpanding && !isRenewing) {
+      return;
+    }
+    planModeTopRef.current?.scrollIntoView?.({ block: "start" });
+  }, [isExpanding, isRenewing]);
 
   const overview = state.snapshot?.overview;
   const organizations = resolveTeamOrganizationChoices(
@@ -815,13 +826,29 @@ export function SdkworkTeamSubscriptionSurface({
 
           {overview.hasSubscription && !isUnbound ? (
             <div className="space-y-5">
+              {isExpanding || isRenewing ? (
+                <div className="flex" ref={planModeTopRef}>
+                  <Button
+                    onClick={() => {
+                      setIsExpanding(false);
+                      setIsRenewing(false);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+                    {copy("token_plan.team.back_to_overview", "返回订阅概览")}
+                  </Button>
+                </div>
+              ) : null}
+
               {isExpanding ? (
                 <SdkworkTeamPlanCards
                   currentPlanId={overview.planId}
                   initialSeats={overview.seatsPurchased}
                   mode="expand"
                   onBuy={startCheckout}
-                  onCancel={() => { setIsExpanding(false) }}
                 />
               ) : isRenewing ? (
                 <SdkworkTeamPlanCards
@@ -830,7 +857,6 @@ export function SdkworkTeamSubscriptionSurface({
                   initialSeats={overview.seatsPurchased}
                   mode="subscribe"
                   onBuy={startCheckout}
-                  onCancel={() => { setIsRenewing(false) }}
                 />
               ) : null}
 
