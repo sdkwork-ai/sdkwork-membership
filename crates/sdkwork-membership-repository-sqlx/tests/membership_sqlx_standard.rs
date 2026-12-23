@@ -499,8 +499,9 @@ fn team_seat_licensing_is_persisted_and_transactionally_guarded() {
 }
 
 /// Parses every `audience = 'team'` package tuple from the seed:
-/// `(package id, price, seat points, monthly seat Credits, policy version)`.
-fn team_seed_package_rows() -> Vec<(String, i64, i64, i64, String)> {
+/// `(package id, price, seat points, monthly seat Credits, policy version,
+/// seat minimum, seat maximum)`.
+fn team_seed_package_rows() -> Vec<(String, i64, i64, i64, String, i64, i64)> {
     // Scope the scan to the `membership_package` INSERT: package-group rows also
     // carry `package-` ids but never sell points.
     let block = TEAM_SEED
@@ -529,8 +530,16 @@ fn team_seed_package_rows() -> Vec<(String, i64, i64, i64, String)> {
             .parse::<i64>()
             .expect("team package price_amount must be a whole CNY amount");
         let mut numbers = after_currency.split(',').map(str::trim);
-        let _seat_min = numbers.next();
-        let _seat_max = numbers.next();
+        let seat_min = numbers
+            .next()
+            .expect("team package seed row must carry seat_min")
+            .parse::<i64>()
+            .expect("team package seat_min must be an integer");
+        let seat_max = numbers
+            .next()
+            .expect("team package seed row must carry seat_max")
+            .parse::<i64>()
+            .expect("team package seat_max must be an integer");
         let seat_points = numbers
             .next()
             .expect("team package seed row must carry seat_points_amount")
@@ -557,6 +566,8 @@ fn team_seed_package_rows() -> Vec<(String, i64, i64, i64, String)> {
             seat_points,
             monthly_credit,
             policy_version,
+            seat_min,
+            seat_max,
         ));
     }
     rows
@@ -573,7 +584,7 @@ fn team_packages_grant_ten_points_per_cny_of_price() {
         12,
         "the team catalog sells 4 billing cycles × 3 plans",
     );
-    for (package_id, price, seat_points, _, _) in &rows {
+    for (package_id, price, seat_points, _, _, _, _) in &rows {
         assert_eq!(
             *seat_points,
             *price * 10,
@@ -598,7 +609,7 @@ fn team_packages_grant_ten_points_per_cny_of_price() {
     ] {
         let row = rows
             .iter()
-            .find(|(id, _, _, _, _)| id.as_str() == package_id)
+            .find(|(id, _, _, _, _, _, _)| id.as_str() == package_id)
             .unwrap_or_else(|| panic!("missing team package {package_id}"));
         assert_eq!(row.2, expected, "{package_id} seat_points_amount");
     }
@@ -613,7 +624,7 @@ fn team_packages_publish_a_monthly_seat_credit_policy() {
     // sellable team catalog complete so a fresh seed cannot reproduce that state.
     let rows = team_seed_package_rows();
     assert_eq!(rows.len(), 12, "all sellable team packages must be covered");
-    for (package_id, _, _, monthly_credit, policy_version) in &rows {
+    for (package_id, _, _, monthly_credit, policy_version, _, _) in &rows {
         assert_eq!(
             *monthly_credit, 2000,
             "{package_id}: monthly seat Credits must be configured",
@@ -621,6 +632,26 @@ fn team_packages_publish_a_monthly_seat_credit_policy() {
         assert_eq!(
             policy_version, "team-credit-v1",
             "{package_id}: seat credit policy version must be configured",
+        );
+    }
+}
+
+#[test]
+fn team_packages_start_at_a_single_seat_for_new_purchases() {
+    // A new team buyer must be able to start with one seat: the plan's price
+    // already scales per seat, so a 3-seat or 5-seat floor is an unnecessary
+    // purchase barrier. Renew/upgrade keep the current seat count, so this
+    // floor applies to new purchases only.
+    let rows = team_seed_package_rows();
+    assert_eq!(rows.len(), 12, "all sellable team packages must be covered");
+    for (package_id, _, _, _, _, seat_min, seat_max) in &rows {
+        assert_eq!(
+            *seat_min, 1,
+            "{package_id}: a new team purchase must start at one seat",
+        );
+        assert!(
+            *seat_max > *seat_min,
+            "{package_id}: the seat ceiling must stay above the one-seat floor",
         );
     }
 }
