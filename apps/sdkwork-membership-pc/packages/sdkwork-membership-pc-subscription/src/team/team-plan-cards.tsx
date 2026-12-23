@@ -405,10 +405,12 @@ export function SdkworkTeamPlanCards({
             // renewal/upgrade checkout must send exactly the current seat
             // count. Only `add_seats` changes the licensed pool.
             const isPlanChange = !isExpanding && hasActiveSubscription;
-            // Do not clamp to the target plan's minimum: the backend rejects a
-            // renewal/upgrade whose quantity differs from seats_purchased. A
-            // card whose minimum is above the current pool is disabled with
-            // guidance to add seats first.
+            // The target plan's `seat_min` is a new-purchase floor only: an
+            // existing subscription continues at its current seat count, so a
+            // lower current pool never blocks renewing or upgrading. Do not
+            // clamp the locked count to the target minimum either: the backend
+            // rejects a renewal/upgrade whose quantity differs from
+            // seats_purchased.
             const lockedSeats = isPlanChange ? Math.max(1, Math.trunc(initialSeats)) : null;
             // Expanding an existing subscription sells ADDITIONAL seats: the
             // stepper floor is one seat and the default is five (or the plan
@@ -434,9 +436,6 @@ export function SdkworkTeamPlanCards({
               && currentPlanRank !== undefined
               && currentPlanRank > 0
               && group.planRank < currentPlanRank;
-            const belowPlanSeatMinimum = isPlanChange
-              && lockedSeats !== null
-              && lockedSeats < planBounds.min;
             const action: SdkworkTeamCheckoutAction = isExpanding
               ? "add_seats"
               : isPlanChange
@@ -449,8 +448,7 @@ export function SdkworkTeamPlanCards({
             const planLocked = (isExpanding
               && currentPlanId !== undefined
               && group.planId !== currentPlanId)
-              || isDowngrade
-              || belowPlanSeatMinimum;
+              || isDowngrade;
             const draftOutOfBounds = !/^\d+$/.test(draft.trim()) || parsedSeats < bounds.min || parsedSeats > bounds.max;
             const total = computeTeamSeatTotal(activePackage.price, seats);
             const isPurchasing = purchasingPackageId === activePackage.id;
@@ -574,17 +572,12 @@ export function SdkworkTeamPlanCards({
                         "token_plan.team.downgrade_hint",
                         "不能降级到更低档位；请选择更高档位升级，或续费当前套餐。",
                       )
-                      : belowPlanSeatMinimum
-                        ? copy(
-                          "token_plan.team.upgrade_seats_below_min",
-                          "已购席位数低于该套餐的最低起购数，请先增加席位后再升级。",
-                        )
                       : parsedSeats < bounds.min
-                      ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
-                        { min: String(bounds.min) },
-                      )
-                      : null}
+                        ? formatSdkworkTeamCopy(
+                          copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
+                          { min: String(bounds.min) },
+                        )
+                        : null}
                     {parsedSeats > bounds.max
                       ? formatSdkworkTeamCopy(
                         copy("token_plan.team.seat_max_hint", "最多 {{max}} 个席位。"),
