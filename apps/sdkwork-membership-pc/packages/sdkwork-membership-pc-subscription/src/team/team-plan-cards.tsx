@@ -418,11 +418,15 @@ export function SdkworkTeamPlanCards({
               : lockedSeats !== null
                 ? { max: lockedSeats, min: lockedSeats }
                 : planBounds;
+            // Default from the effective bounds, not the target plan's bounds:
+            // a renewal/upgrade is locked to the current seat total, so raising
+            // the draft to the target minimum would show a seat count the
+            // checkout cannot buy (and a spurious "up to N seats" warning).
             const draft = seatDrafts[group.planId]
               ?? String(
                 isExpanding
                   ? resolveDefaultAdditionalSeatCount(planBounds)
-                  : resolveDefaultTeamSeatCount(planBounds, initialSeats),
+                  : resolveDefaultTeamSeatCount(bounds, initialSeats),
               );
             const parsedSeats = parseTeamSeatInput(draft, bounds);
             const seats = clampTeamSeatCount(parsedSeats, bounds);

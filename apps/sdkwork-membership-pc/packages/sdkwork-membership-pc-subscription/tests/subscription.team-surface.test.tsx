@@ -960,6 +960,45 @@ describe("shared subscription catalog team capability", () => {
       });
     });
 
+    it("keeps the locked seat count when it is below the target plan minimum", async () => {
+      const { port, startCheckout } = createFakePort({
+        overview: { ...activeOverview, seatsPurchased: 4 },
+      });
+      port.listPackages = vi.fn(async () => [
+        TEAM_PACKAGE,
+        {
+          ...TEAM_PACKAGE,
+          id: "43",
+          name: "Team Scale Annual",
+          planId: "plan-2",
+          planName: "Team Scale",
+          planRank: "2",
+          price: "3999",
+          recurrenceCycle: "year",
+          seatMin: "5",
+          seatMax: "1000",
+        },
+      ]);
+      const view = renderPage({ port });
+
+      fireEvent.click(await screen.findByRole("tab", { name: /团队订阅/u }));
+      fireEvent.click(await screen.findByRole("button", { name: /续费 \/ 升级/u }));
+
+      const upgrade = await screen.findByRole("button", { name: /升级到 Team Scale/u });
+      expect(upgrade).toBeDisabled();
+      const card = view.container.querySelector('[data-team-plan-card="plan-2"]');
+      expect(card).not.toBeNull();
+      // The target plan needs 5 seats and the subscription has 4; renew and
+      // upgrade keep the seat count, so the card asks for more seats first.
+      expect(card?.textContent).toContain("已购席位数低于该套餐的最低起购数，请先增加席位后再升级。");
+      // The stepper and total stay on the locked current total, not on the
+      // target minimum, and no contradictory "up to N seats" ceiling appears.
+      expect(card?.querySelector("#team-seat-input-plan-2")).toHaveValue("4");
+      expect(card?.textContent).not.toContain("最多");
+      expect(card?.textContent).toContain("¥15,996");
+      expect(startCheckout).not.toHaveBeenCalled();
+    });
+
     it("offers renewal but not expansion for an expired subscription", async () => {
       const { port } = createFakePort({
         overview: { ...activeOverview, status: "expired" },
