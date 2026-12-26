@@ -8,8 +8,8 @@
 --   no membership_team_credit_posting or account Token Bank lot is created,
 --   and seat assignment fails with enterprise_service_unavailable:
 --   no_usable_token_bank_credits.
--- reversible: false
--- rollback: forward-fix; the down migration clears only the catalog policy
+-- reversible: true
+-- rollback: down-migration
 --   rows that still carry the exact migrated pair and never removes
 --   membership_team_term snapshots or account-owned Credits that may already
 --   have been posted from them.
