@@ -6,8 +6,8 @@
 --   carries the exact migrated pair. Team-term snapshots and account-owned
 --   Token Bank Credits are intentionally retained because they may already
 --   have settled seat allocations.
--- reversible: true
--- rollback: down-migration
+-- reversible: false
+-- rollback: forward-fix
 -- transactional: true
 -- lock: lightweight
 -- lock_timeout: 2s

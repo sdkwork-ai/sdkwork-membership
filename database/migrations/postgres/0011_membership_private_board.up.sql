@@ -24,7 +24,7 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.tables
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'public'
           AND table_name = 'membership_catalog_program'
     ) THEN
         CREATE TABLE membership_catalog_program (
@@ -43,13 +43,8 @@ BEGIN
     END IF;
 
     IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint c
-        JOIN pg_class t ON t.oid = c.conrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-        WHERE n.nspname = current_schema()
-          AND t.relname = 'membership_catalog_program'
-          AND c.conname = 'uk_membership_catalog_program_audience'
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'uk_membership_catalog_program_audience'
     ) THEN
         ALTER TABLE membership_catalog_program
             DROP CONSTRAINT IF EXISTS uk_membership_angel_program_tenant;
@@ -60,7 +55,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'public'
           AND table_name = 'membership_catalog_program'
           AND column_name = 'wecom_qr_url'
     ) THEN
@@ -69,7 +64,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'public'
           AND table_name = 'membership_catalog_program'
           AND column_name = 'wecom_id'
     ) THEN
@@ -78,7 +73,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'public'
           AND table_name = 'membership_catalog_program'
           AND column_name = 'contact_note'
     ) THEN
@@ -87,13 +82,8 @@ BEGIN
     END IF;
 
     IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint c
-        JOIN pg_class t ON t.oid = c.conrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-        WHERE n.nspname = current_schema()
-          AND t.relname = 'membership_catalog_program'
-          AND c.conname = 'ck_membership_catalog_program_audience'
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_membership_catalog_program_audience'
     ) THEN
         ALTER TABLE membership_catalog_program
             ADD CONSTRAINT ck_membership_catalog_program_audience
@@ -104,12 +94,12 @@ BEGIN
     -- generic table before the board rows are inserted.
     IF EXISTS (
         SELECT 1 FROM information_schema.tables
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'public'
           AND table_name = 'membership_angel_program'
     ) THEN
         IF NOT EXISTS (
             SELECT 1 FROM information_schema.columns
-            WHERE table_schema = current_schema()
+            WHERE table_schema = 'public'
               AND table_name = 'membership_angel_program'
               AND column_name = 'audience'
         ) THEN
