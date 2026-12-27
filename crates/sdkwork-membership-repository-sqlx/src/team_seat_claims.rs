@@ -3059,6 +3059,7 @@ pub(crate) async fn load_team_seat_assignment_for_user(
     .remove(&assignment_id)
     .unwrap_or_default();
     Ok(Some(TeamSeatAssignment {
+        assignment_id,
         user_id: string_cell(&row, "user_id"),
         membership_id: optional_string_cell(&row, "membership_id"),
         seat_no: integer_cell(&row, "seat_no"),

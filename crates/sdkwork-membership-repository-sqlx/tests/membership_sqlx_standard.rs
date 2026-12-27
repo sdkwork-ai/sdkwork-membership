@@ -984,6 +984,7 @@ fn team_seat_identity_display_is_scoped_and_masked_from_iam_projection() {
     // The seat assignment DTOs carry scoped display fields instead of forcing
     // the UI to show raw ids, and explicitly label email/phone as masked.
     for field in [
+        "pub assignment_id: String",
         "pub user_id: String",
         "pub membership_id: Option<String>",
         "pub seat_no: i64",
@@ -1010,6 +1011,7 @@ fn team_seat_identity_display_is_scoped_and_masked_from_iam_projection() {
     assert!(APP_OPENAPI_SOURCE.contains("\"memberEmail\""));
     assert!(APP_OPENAPI_SOURCE.contains("\"memberPhone\""));
     assert!(APP_OPENAPI_SOURCE.contains("masked by membership"));
+    assert!(TEAM_SEAT_ASSIGNMENT_SDK_TYPE.contains("assignmentId: string;"));
     assert!(TEAM_SEAT_ASSIGNMENT_SDK_TYPE.contains("memberEmail"));
     assert!(TEAM_SEAT_ASSIGNMENT_SDK_TYPE.contains("memberPhone"));
     assert!(TEAM_SEAT_ASSIGNMENT_SDK_TYPE.contains("firstSource"));

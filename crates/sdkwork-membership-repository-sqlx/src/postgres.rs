@@ -10124,6 +10124,7 @@ async fn load_team_seats(
             let snapshot = optional_string_cell(row, "member_display_name");
             let identity = seat_identity_display(identities.get(&user_id), snapshot.as_deref());
             TeamSeatAssignment {
+                assignment_id,
                 user_id,
                 membership_id: optional_string_cell(row, "membership_id"),
                 seat_no: integer_cell(row, "seat_no"),
@@ -10382,6 +10383,7 @@ async fn load_team_seat_detail(
         let snapshot = optional_string_cell(row, "member_display_name");
         let display = seat_identity_display(identity, snapshot.as_deref());
         TeamSeatAssignment {
+            assignment_id: string_cell(row, "id"),
             user_id: string_cell(row, "user_id"),
             membership_id: optional_string_cell(row, "membership_id"),
             seat_no: integer_cell(row, "seat_no"),

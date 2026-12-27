@@ -1,5 +1,7 @@
 /** One occupied organization seat assignment (active or suspended). Both states occupy a licensed seat and count in seatsUsed; only active rows carry a usable entitlement. The effective supporting source claims are exposed as supportingSources/supportingCount/primarySource: multiple claims support the same single occupied grant. Member identity, role, and contact data stay IAM-owned and are composed by the caller from the IAM roster. */
 export interface TeamSeatAssignment {
+  /** Membership seat-assignment row id; the usage attribution key for this grant. */
+  assignmentId: string;
   /** IAM user id the seat is assigned to. */
   userId: string;
   /** IAM organization membership row id snapshotted at assignment time. */
