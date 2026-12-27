@@ -1038,6 +1038,8 @@ pub struct ListAdminTeamSubscriptionsQuery {
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminTeamSeatItem {
+    /// Membership seat-assignment row id; the usage attribution key for this grant.
+    pub assignment_id: String,
     /// IAM user id the seat is assigned to.
     pub user_id: String,
     /// IAM organization membership row id snapshotted at assignment time.

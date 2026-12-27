@@ -3328,6 +3328,7 @@ async fn list_admin_team_seats(
                 .filter(|value| !value.trim().is_empty());
             let identity = seat_identity_display(identities.get(&user_id), snapshot.as_deref());
             AdminTeamSeatItem {
+                assignment_id,
                 user_id,
                 membership_id: optional_string_cell(row, "membership_id"),
                 seat_no: integer_cell(row, "seat_no") as i64,

@@ -1378,8 +1378,10 @@ fn renewal_activation_revalidates_only_suspended_seats_through_the_iam_directory
         .split("\"AdminTeamSeatListResponse\"")
         .next()
         .unwrap_or_default();
+    assert!(admin_seat_schema.contains("\"assignmentId\": {"));
     assert!(admin_seat_schema.contains("\"state\": {"));
     assert!(admin_seat_schema.contains("\"suspended\""));
+    assert!(ADMIN_TEAM_SEAT_ITEM_SDK_TYPE.contains("assignmentId: string;"));
     assert!(ADMIN_TEAM_SEAT_ITEM_SDK_TYPE.contains("state?: 'active' | 'suspended';"));
 }
 

@@ -2803,7 +2803,7 @@
           "memberships"
         ],
         "summary": "Update the organization seat policy.",
-        "operationId": "teamSeatPolicy.update",
+        "operationId": "teamSeats.policy.update",
         "x-sdkwork-permission": "commerce.memberships.seats.manage",
         "requestBody": {
           "required": true,
@@ -6752,12 +6752,17 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "assignmentId",
           "userId",
           "seatNo",
           "assignedAt"
         ],
         "description": "One occupied organization seat assignment (active or suspended). Membership owns the assignment row and effective source claims; live member profile data stays IAM-owned and is composed by the caller. supportingSources/supportingCount/primarySource expose the current effective source claims (claims never add seat count).",
         "properties": {
+          "assignmentId": {
+            "type": "string",
+            "description": "Membership seat-assignment row id; the usage attribution key for this grant."
+          },
           "userId": {
             "type": "string",
             "description": "IAM user id the seat is assigned to."

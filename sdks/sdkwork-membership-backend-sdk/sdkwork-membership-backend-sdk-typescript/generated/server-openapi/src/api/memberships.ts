@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatBlacklistAddCommand, AdminTeamSeatBlacklistEntry, AdminTeamSeatBulkReleaseCommand, AdminTeamSeatBulkReleaseResult, AdminTeamSeatDetail, AdminTeamSeatExportCommand, AdminTeamSeatExportResult, AdminTeamSeatItem, AdminTeamSeatOverview, AdminTeamSeatPolicy, AdminTeamSeatPolicyCommand, AdminTeamSeatPolicyCreateCommand, AdminTeamSeatPolicyDeleteResult, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSeatUnmetCandidate, AdminTeamSubscriptionExpandSeatsRequest, AdminTeamSubscriptionGrantRequest, AdminTeamSubscriptionItem, AdminTeamSubscriptionShrinkOutcome, AdminTeamSubscriptionShrinkRequest, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, SdkWorkPageDataTeamSeatAuditEntries, TeamSubscriptionStatus } from '../types';
+import type { AdminMembershipCatalogMeta, AdminMembershipEntitlementItem, AdminMembershipMemberItem, AdminMembershipMemberStatusUpdate, AdminMembershipPackageGroupItem, AdminMembershipPackageGroupMutation, AdminMembershipPackageItem, AdminMembershipPackageMutation, AdminMembershipPlanItem, AdminMembershipPlanMutation, AdminMembershipProgramItem, AdminMembershipProgramMutation, AdminTeamSeatAssignCommand, AdminTeamSeatBlacklistAddCommand, AdminTeamSeatBlacklistEntry, AdminTeamSeatBulkReleaseCommand, AdminTeamSeatBulkReleaseResult, AdminTeamSeatDetail, AdminTeamSeatExportCommand, AdminTeamSeatExportResult, AdminTeamSeatItem, AdminTeamSeatOverview, AdminTeamSeatPolicy, AdminTeamSeatPolicyAllocationCommand, AdminTeamSeatPolicyCommand, AdminTeamSeatPolicyCreateCommand, AdminTeamSeatPolicyDeleteResult, AdminTeamSeatReconciliation, AdminTeamSeatsReconcileCommand, AdminTeamSeatUnmetCandidate, AdminTeamSubscriptionExpandSeatsRequest, AdminTeamSubscriptionGrantRequest, AdminTeamSubscriptionItem, AdminTeamSubscriptionShrinkOutcome, AdminTeamSubscriptionShrinkRequest, MembershipAudience, MembershipCategory, MembershipProgramAudience, PageInfo, SdkWorkPageDataTeamSeatAuditEntries, TeamSubscriptionStatus } from '../types';
 
 
 export interface MembershipsTeamSeatPolicyDispositionDeleteParams {
@@ -142,6 +142,55 @@ export class MembershipsTeamSeatUnmetCandidatesApi {
   }
 }
 
+export interface MembershipsTeamSeatPoliciesListParams {
+  organizationId: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface MembershipsTeamSeatPoliciesDeleteParams {
+  organizationId: string;
+  keepAssigned: boolean;
+}
+
+export class MembershipsTeamSeatPoliciesApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** List department allocation policies of an organization's team seat pool. */
+  async list(params: MembershipsTeamSeatPoliciesListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminTeamSeatPolicy[]; pageInfo: PageInfo; }> {
+    const query = buildQueryString([
+      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'page', value: params.page, style: 'form', explode: true, allowReserved: false },
+      { name: 'page_size', value: params.pageSize, style: 'form', explode: true, allowReserved: false },
+    ]);
+    return this.client.request<{ items: AdminTeamSeatPolicy[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/team_seat_policies`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
+  }
+
+/** Create a department allocation policy for an organization. */
+  async create(body: AdminTeamSeatPolicyCreateCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSeatPolicy> {
+    return this.client.request<AdminTeamSeatPolicy>(backendApiPath(`/memberships/team_seat_policies`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+/** Change the allocation type of a department policy. */
+  async update(policyId: string, body: AdminTeamSeatPolicyAllocationCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSeatPolicy> {
+    return this.client.request<AdminTeamSeatPolicy>(backendApiPath(`/memberships/team_seat_policies/${serializePathParameter(policyId, { name: 'policyId', style: 'simple', explode: false })}`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'PATCH' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+
+/** Delete a department policy, releasing or keeping its assigned members. */
+  async delete(policyId: string, params: MembershipsTeamSeatPoliciesDeleteParams, requestOptions?: ApiRequestOptions): Promise<void> {
+    const query = buildQueryString([
+      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
+      { name: 'keep_assigned', value: params.keepAssigned, style: 'form', explode: true, allowReserved: false },
+    ]);
+    return this.client.request<void>(appendQueryString(backendApiPath(`/memberships/team_seat_policies/${serializePathParameter(policyId, { name: 'policyId', style: 'simple', explode: false })}`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'DELETE' as any });
+  }
+}
+
 export class MembershipsProgramsApi {
   private client: HttpClient;
 
@@ -161,18 +210,7 @@ export class MembershipsProgramsApi {
   }
 }
 
-export interface MembershipsTeamSeatPolicyListParams {
-  organizationId: string;
-  page?: number;
-  pageSize?: number;
-}
-
-export interface MembershipsTeamSeatPolicyDeleteParams {
-  organizationId: string;
-  keepAssigned: boolean;
-}
-
-export class MembershipsTeamSeatPolicyApi {
+export class MembershipsTeamSeatsPolicyApi {
   private client: HttpClient;
 
   constructor(client: HttpClient) {
@@ -183,30 +221,6 @@ export class MembershipsTeamSeatPolicyApi {
 /** Update the organization seat policy. */
   async update(body: AdminTeamSeatPolicyCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSubscriptionItem> {
     return this.client.request<AdminTeamSubscriptionItem>(backendApiPath(`/memberships/team_seats/policy`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'PATCH' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
-  }
-
-/** List department allocation policies of an organization's team seat pool. */
-  async list(params: MembershipsTeamSeatPolicyListParams, requestOptions?: ApiRequestOptions): Promise<{ items: AdminTeamSeatPolicy[]; pageInfo: PageInfo; }> {
-    const query = buildQueryString([
-      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'page', value: params.page, style: 'form', explode: true, allowReserved: false },
-      { name: 'page_size', value: params.pageSize, style: 'form', explode: true, allowReserved: false },
-    ]);
-    return this.client.request<{ items: AdminTeamSeatPolicy[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/memberships/team_seat_policies`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
-  }
-
-/** Create a department allocation policy for an organization. */
-  async create(body: AdminTeamSeatPolicyCreateCommand, requestOptions?: ApiRequestOptions): Promise<AdminTeamSeatPolicy> {
-    return this.client.request<AdminTeamSeatPolicy>(backendApiPath(`/memberships/team_seat_policies`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
-  }
-
-/** Delete a department policy, releasing or keeping its assigned members. */
-  async delete(policyId: string, params: MembershipsTeamSeatPolicyDeleteParams, requestOptions?: ApiRequestOptions): Promise<void> {
-    const query = buildQueryString([
-      { name: 'organization_id', value: params.organizationId, style: 'form', explode: true, allowReserved: false },
-      { name: 'keep_assigned', value: params.keepAssigned, style: 'form', explode: true, allowReserved: false },
-    ]);
-    return this.client.request<void>(appendQueryString(backendApiPath(`/memberships/team_seat_policies/${serializePathParameter(policyId, { name: 'policyId', style: 'simple', explode: false })}`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'DELETE' as any });
   }
 }
 
@@ -229,9 +243,11 @@ export interface MembershipsTeamSeatsRetrieveParams {
 
 export class MembershipsTeamSeatsApi {
   private client: HttpClient;
+  public readonly policy: MembershipsTeamSeatsPolicyApi;
 
   constructor(client: HttpClient) {
     this.client = client;
+    this.policy = new MembershipsTeamSeatsPolicyApi(client);
   }
 
 
@@ -589,8 +605,8 @@ export class MembershipsApi {
   public readonly metaCatalog: MembershipsMetaCatalogApi;
   public readonly teamSubscriptions: MembershipsTeamSubscriptionsApi;
   public readonly teamSeats: MembershipsTeamSeatsApi;
-  public readonly teamSeatPolicy: MembershipsTeamSeatPolicyApi;
   public readonly programs: MembershipsProgramsApi;
+  public readonly teamSeatPolicies: MembershipsTeamSeatPoliciesApi;
   public readonly teamSeatUnmetCandidates: MembershipsTeamSeatUnmetCandidatesApi;
   public readonly teamSeatBlacklist: MembershipsTeamSeatBlacklistApi;
   public readonly teamSeatOverview: MembershipsTeamSeatOverviewApi;
@@ -606,8 +622,8 @@ export class MembershipsApi {
     this.metaCatalog = new MembershipsMetaCatalogApi(client);
     this.teamSubscriptions = new MembershipsTeamSubscriptionsApi(client);
     this.teamSeats = new MembershipsTeamSeatsApi(client);
-    this.teamSeatPolicy = new MembershipsTeamSeatPolicyApi(client);
     this.programs = new MembershipsProgramsApi(client);
+    this.teamSeatPolicies = new MembershipsTeamSeatPoliciesApi(client);
     this.teamSeatUnmetCandidates = new MembershipsTeamSeatUnmetCandidatesApi(client);
     this.teamSeatBlacklist = new MembershipsTeamSeatBlacklistApi(client);
     this.teamSeatOverview = new MembershipsTeamSeatOverviewApi(client);

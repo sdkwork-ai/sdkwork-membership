@@ -1,5 +1,7 @@
 /** One occupied organization seat assignment (active or suspended). Membership owns the assignment row and effective source claims; live member profile data stays IAM-owned and is composed by the caller. supportingSources/supportingCount/primarySource expose the current effective source claims (claims never add seat count). */
 export interface AdminTeamSeatItem {
+  /** Membership seat-assignment row id; the usage attribution key for this grant. */
+  assignmentId: string;
   /** IAM user id the seat is assigned to. */
   userId: string;
   /** IAM organization membership row id snapshotted at assignment time. */

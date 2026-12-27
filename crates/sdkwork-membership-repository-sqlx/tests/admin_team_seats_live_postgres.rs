@@ -365,6 +365,10 @@ async fn admin_seat_lifecycle_respects_capacity_and_membership() {
             .await
             .expect("assign seat inside capacity");
         assert_eq!(user_id, assigned.user_id);
+        assert!(
+            !assigned.assignment_id.trim().is_empty(),
+            "the admin seat item must expose the usage attribution assignment id"
+        );
     }
 
     let page = store

@@ -3454,6 +3454,7 @@ pub(crate) fn admin_team_seat_item_from_assignment(
     assignment: TeamSeatAssignment,
 ) -> AdminTeamSeatItem {
     AdminTeamSeatItem {
+        assignment_id: assignment.assignment_id,
         user_id: assignment.user_id,
         membership_id: assignment.membership_id,
         seat_no: assignment.seat_no,
