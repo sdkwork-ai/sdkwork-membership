@@ -4484,3 +4484,8 @@ WHERE tenant_id = '100001'
   );
 
 COMMIT;
+
+-- Reference/FK and tenant-scope supporting indexes (DATABASE_SPEC.md section 10.1,
+-- DB180; baseline parity with 0027_membership_reference_indexes).
+CREATE INDEX IF NOT EXISTS idx_membership_team_seat_shrink_period_shrink_id
+    ON membership_team_seat_shrink_period (shrink_id);
