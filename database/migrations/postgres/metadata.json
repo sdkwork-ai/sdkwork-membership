@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.database.migration-metadata",
+  "engine": "postgres",
+  "sourcePolicy": "historical-immutable",
+  "migrations": {
+    "0025_membership_team_catalog_credit_policy.up.sql": {
+      "reversible": "true",
+      "rollback": "down-migration",
+      "correctionReason": "The immutable header used the conservative forward-fix wording; the shipped down migration clears only the exact migrated catalog policy rows while retaining settled allocations."
+    }
+  }
+}
