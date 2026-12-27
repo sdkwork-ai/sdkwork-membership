@@ -4489,3 +4489,13 @@ COMMIT;
 -- DB180; baseline parity with 0027_membership_reference_indexes).
 CREATE INDEX IF NOT EXISTS idx_membership_team_seat_shrink_period_shrink_id
     ON membership_team_seat_shrink_period (shrink_id);
+
+-- Team organization-scope reverse lookup for the trusted seat LOGIN trigger
+-- (baseline parity with 0028_membership_team_binding_scope_index).
+CREATE INDEX IF NOT EXISTS idx_membership_subscription_team_binding_scope
+    ON membership_subscription (
+        tenant_id,
+        COALESCE(NULLIF(subject_id, ''), organization_id)
+    )
+    WHERE subject_type = 'organization'
+      AND organization_binding_status = 'bound';
