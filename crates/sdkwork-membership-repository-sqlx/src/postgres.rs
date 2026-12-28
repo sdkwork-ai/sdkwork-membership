@@ -10006,10 +10006,28 @@ async fn load_team_seats(
         }
         None => None,
     };
-    let restrict_users: Vec<String> = search_ids
-        .clone()
-        .unwrap_or_else(|| visible_users.clone());
-    let unrestricted = all_organization && search_ids.is_none();
+    let has_search = search_ids.is_some();
+    let requested_filter = query.user_ids.filter(|ids| !ids.is_empty());
+    let restrict_users: Vec<String> = match (search_ids, requested_filter.as_ref()) {
+        (Some(search), Some(requested)) => search
+            .into_iter()
+            .filter(|user_id| requested.iter().any(|requested_id| requested_id == user_id))
+            .collect(),
+        (Some(search), None) => search,
+        (None, Some(requested)) => {
+            if all_organization {
+                requested.clone()
+            } else {
+                requested
+                    .iter()
+                    .filter(|user_id| visible_users.iter().any(|visible| visible == *user_id))
+                    .cloned()
+                    .collect()
+            }
+        }
+        (None, None) => visible_users.clone(),
+    };
+    let unrestricted = all_organization && !has_search && requested_filter.is_none();
 
     let total: i64 = sqlx::query_scalar(
         r#"

@@ -395,6 +395,7 @@ async fn team_subscription_overview_parses_against_live_schema() {
     let seats = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -439,6 +440,7 @@ async fn app_seat_allocation_fills_free_seats_from_the_principal_scope() {
     let page = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -591,6 +593,7 @@ async fn team_seat_lifecycle_suspends_only_at_final_expiry() {
     let seats = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -817,6 +820,7 @@ async fn restricted_seat_scope_filters_count_and_writes_and_export_is_independen
     let page = restricted
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -861,6 +865,7 @@ async fn restricted_seat_scope_filters_count_and_writes_and_export_is_independen
     let full_page = separator_store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -933,6 +938,7 @@ async fn restricted_seat_scope_filters_count_and_writes_and_export_is_independen
     let read_denied = export_only
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,

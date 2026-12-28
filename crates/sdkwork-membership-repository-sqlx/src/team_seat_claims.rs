@@ -2485,6 +2485,7 @@ async fn load_blacklist_entries<'e, E>(
     tenant_id: &str,
     organization_id: &str,
     subscription_id: &str,
+    user_ids: Option<&[String]>,
 ) -> AppMembershipResult<Vec<TeamSeatBlacklistEntry>>
 where
     E: sqlx::Executor<'e, Database = Postgres>,
@@ -2502,12 +2503,14 @@ where
           AND organization_id = CAST($2 AS TEXT)
           AND subscription_id = $3
           AND state = 'active'
+          AND ($4::TEXT[] IS NULL OR CAST(user_id AS TEXT) = ANY($4::TEXT[]))
         ORDER BY added_at DESC, id DESC
         "#,
     )
     .bind(tenant_id)
     .bind(organization_id)
     .bind(subscription_id)
+    .bind(user_ids)
     .fetch_all(executor)
     .await
     .map_err(|error| store_error("failed to load the team seat blacklist", error))?;
@@ -2547,11 +2550,15 @@ pub(crate) async fn list_team_seat_blacklist(
     else {
         return Ok(offset_page(Vec::new(), 0, list_query.offset_params()));
     };
+    let user_filter = query
+        .user_ids
+        .filter(|ids| !ids.is_empty());
     let mut items = load_blacklist_entries(
         pool,
         &scope.tenant_id,
         &scope.organization_id,
         &subscription_id,
+        user_filter.as_deref(),
     )
     .await?;
     if !matches!(resolved, ManagementScope::AllOrganization) {
@@ -3597,6 +3604,7 @@ pub(crate) async fn list_admin_team_seat_blacklist(
         organization_directory,
         ListTeamSeatBlacklistQuery {
             scope,
+            user_ids: None,
             page: query.page,
             page_size: query.page_size,
         },

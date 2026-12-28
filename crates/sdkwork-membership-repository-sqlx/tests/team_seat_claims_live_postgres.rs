@@ -661,6 +661,7 @@ async fn auto_policy_allocates_deterministically_and_unmet_is_read_only() {
     let seats = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -1902,6 +1903,7 @@ async fn first_source_is_immutable_and_list_filters_search_scoped_identity() {
     let all = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,
@@ -1934,6 +1936,7 @@ async fn first_source_is_immutable_and_list_filters_search_scoped_identity() {
     let direct_only = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: Some("direct".to_owned()),
             state: None,
@@ -1948,6 +1951,7 @@ async fn first_source_is_immutable_and_list_filters_search_scoped_identity() {
     let suspended = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: Some("suspended".to_owned()),
@@ -1967,6 +1971,7 @@ async fn first_source_is_immutable_and_list_filters_search_scoped_identity() {
         let found = store
             .load_team_seats(TeamSeatsQuery {
                 scope: scope(),
+                user_ids: None,
                 q: Some(needle.to_owned()),
                 source: None,
                 state: None,
@@ -2093,6 +2098,7 @@ async fn first_source_follows_the_current_grant_after_release_and_reacquisition(
     let listed = store
         .load_team_seats(TeamSeatsQuery {
             scope: scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,

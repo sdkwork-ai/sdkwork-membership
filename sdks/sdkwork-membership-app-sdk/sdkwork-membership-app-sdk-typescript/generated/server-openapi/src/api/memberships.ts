@@ -65,6 +65,7 @@ export class MembershipsTeamSeatOverviewApi {
 export interface MembershipsTeamSeatBlacklistListParams {
   page?: number;
   pageSize?: number;
+  userIds?: string[];
 }
 
 export class MembershipsTeamSeatBlacklistApi {
@@ -80,6 +81,7 @@ export class MembershipsTeamSeatBlacklistApi {
     const query = buildQueryString([
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
       { name: 'page_size', value: params?.pageSize, style: 'form', explode: true, allowReserved: false },
+      { name: 'user_ids', value: params?.userIds, style: 'form', explode: false, allowReserved: false },
     ]);
     return this.client.request<SdkWorkPageDataTeamSeatBlacklistEntries>(appendQueryString(appApiPath(`/memberships/team/seat_blacklist`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
@@ -199,6 +201,7 @@ export interface MembershipsTeamSeatsListParams {
   q?: string;
   source?: 'direct' | 'dept_auto' | 'dept_login' | 'external';
   state?: 'active' | 'suspended';
+  userIds?: string[];
 }
 
 export class MembershipsTeamSeatsApi {
@@ -219,6 +222,7 @@ export class MembershipsTeamSeatsApi {
       { name: 'q', value: params?.q, style: 'form', explode: true, allowReserved: false },
       { name: 'source', value: params?.source, style: 'form', explode: true, allowReserved: false },
       { name: 'state', value: params?.state, style: 'form', explode: true, allowReserved: false },
+      { name: 'user_ids', value: params?.userIds, style: 'form', explode: false, allowReserved: false },
     ]);
     return this.client.request<SdkWorkPageDataTeamSeatAssignments>(appendQueryString(appApiPath(`/memberships/team/seats`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }

@@ -1496,6 +1496,7 @@ pub struct TeamSeatsQuery {
     pub q: Option<String>,
     pub source: Option<String>,
     pub state: Option<String>,
+    pub user_ids: Option<Vec<String>>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -2221,6 +2222,7 @@ pub struct ListTeamSeatUnmetQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListTeamSeatBlacklistQuery {
     pub scope: AppMembershipTeamScope,
+    pub user_ids: Option<Vec<String>>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }

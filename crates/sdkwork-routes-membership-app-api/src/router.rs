@@ -119,6 +119,7 @@ struct TeamSeatsListQuery {
     q: Option<String>,
     source: Option<String>,
     state: Option<String>,
+    user_ids: Option<String>,
     page: Option<i64>,
     #[serde(rename = "page_size")]
     page_size: Option<i64>,
@@ -208,6 +209,7 @@ struct TeamSeatUnmetListQuery {
 /// `GET /team/seat-blacklist` query parameters.
 #[derive(Debug, Deserialize)]
 struct TeamSeatBlacklistListQuery {
+    user_ids: Option<String>,
     page: Option<i64>,
     #[serde(rename = "page_size")]
     page_size: Option<i64>,
@@ -253,6 +255,34 @@ struct TeamSubscriptionShrinkRequest {
     handling_ref: Option<String>,
     #[serde(default)]
     future_periods: Vec<TeamSubscriptionShrinkFuturePeriod>,
+}
+
+/// Parse the optional comma-separated `user_ids` filter used by member-scoped
+/// seat projections (the assign picker checks only its current roster page).
+fn parse_team_seat_user_ids_filter(
+    raw: Option<&str>,
+) -> Result<Option<Vec<String>>, ApiProblem> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let id = part.trim();
+        if id.is_empty() {
+            return Err(map_team_service_error(CommerceServiceError::validation(
+                "invalid_seat_filter: user_ids must not contain empty ids",
+            )));
+        }
+        if !ids.iter().any(|existing| existing.as_str() == id) {
+            if ids.len() >= 200 {
+                return Err(map_team_service_error(CommerceServiceError::validation(
+                    "invalid_seat_filter: user_ids accepts at most 200 ids",
+                )));
+            }
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(Some(ids))
 }
 
 /// Raw principal scope for the organization (team) endpoints.
@@ -1527,6 +1557,7 @@ async fn fetch_team_seats(
         &ctx,
         async {
             let scope = resolve_required_team_scope(&ctx)?;
+            let user_ids = parse_team_seat_user_ids_filter(query.user_ids.as_deref())?;
             let data = state
                 .store
                 .load_team_seats(TeamSeatsQuery {
@@ -1534,6 +1565,7 @@ async fn fetch_team_seats(
                     q: query.q,
                     source: query.source,
                     state: query.state,
+                    user_ids,
                     page: query.page,
                     page_size: query.page_size,
                 })
@@ -1991,10 +2023,12 @@ async fn list_team_seat_blacklist(
         &ctx,
         async {
             let scope = resolve_required_team_scope(&ctx)?;
+            let user_ids = parse_team_seat_user_ids_filter(query.user_ids.as_deref())?;
             state
                 .store
                 .list_team_seat_blacklist(ListTeamSeatBlacklistQuery {
                     scope: scope.into_scope(),
+                    user_ids,
                     page: query.page,
                     page_size: query.page_size,
                 })
@@ -2150,6 +2184,28 @@ mod tests {
             Query::<TeamSeatsListQuery>::try_from_uri(&team_seats_uri).expect("team seats query");
         assert_eq!(team_seats.page, Some(2));
         assert_eq!(team_seats.page_size, Some(50));
+        assert!(team_seats.user_ids.is_none());
+    }
+
+    #[test]
+    fn team_seat_user_ids_filter_parses_csv_and_bounds_input() {
+        assert_eq!(
+            parse_team_seat_user_ids_filter(Some(" user-1, user-2,user-1 "))
+                .expect("valid user ids"),
+            Some(vec!["user-1".to_owned(), "user-2".to_owned()])
+        );
+        assert_eq!(
+            parse_team_seat_user_ids_filter(Some("  ")).expect("blank filter"),
+            None
+        );
+        assert!(parse_team_seat_user_ids_filter(Some("user-1,,user-2")).is_err());
+        assert!(parse_team_seat_user_ids_filter(Some(
+            &(0..=200)
+                .map(|index| format!("user-{index}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .is_err());
     }
 
     #[test]

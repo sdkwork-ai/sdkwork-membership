@@ -760,6 +760,7 @@ async fn expiry_suspends_seats_and_restoration_revalidates_only_existing_rows() 
     let listed = store
         .load_team_seats(TeamSeatsQuery {
             scope: team_scope(),
+            user_ids: None,
             q: None,
             source: None,
             state: None,

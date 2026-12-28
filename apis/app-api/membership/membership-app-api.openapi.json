@@ -2831,6 +2831,21 @@
               ],
               "description": "Optional occupied-seat state filter."
             }
+          },
+          {
+            "name": "user_ids",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200,
+              "description": "Optional comma-separated member user ids to project only those members; omitted projects the full scoped pool."
+            }
           }
         ],
         "responses": {
@@ -4377,6 +4392,21 @@
               "minimum": 1,
               "maximum": 200,
               "default": 20
+            }
+          },
+          {
+            "name": "user_ids",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200,
+              "description": "Optional comma-separated member user ids to project only those entries; omitted projects the full scoped pool."
             }
           }
         ],

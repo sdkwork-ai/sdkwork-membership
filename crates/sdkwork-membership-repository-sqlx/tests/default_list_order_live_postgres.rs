@@ -620,6 +620,7 @@ async fn seat_lists_and_points_keyset_default_to_newest() {
     let app_seats = store
         .load_team_seats(TeamSeatsQuery {
             scope: app_scope,
+            user_ids: None,
             q: None,
             source: None,
             state: None,
