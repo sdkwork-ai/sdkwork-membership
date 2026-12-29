@@ -21,7 +21,7 @@
     "zh-CN": {
       "version": "1.0.1",
       "required": true,
-      "checksum": "sha256:e949dafcda74f7df2c5421d2bc9497afa10235e020ccac3a8842f0647f506cd0",
+      "checksum": "sha256:ef2f69bb81ff0f51d84a71b5536f0926a43e1599e6088503976f556d7e7837c1",
       "files": [
         "locales/zh-CN/001_catalog_locale.sql"
       ]
@@ -29,7 +29,7 @@
     "en-US": {
       "version": "1.0.0",
       "required": true,
-      "checksum": "sha256:9e7b420aaba368594d2fe20374a45273430b8000bd1172ee861dc7dd27fb2f0b",
+      "checksum": "sha256:996915b0ac666d85fad9af650c88871d3bab9f76f1e303a9134d7d0d92848773",
       "files": [
         "locales/en-US/001_catalog_locale.sql"
       ]
@@ -50,6 +50,18 @@
           "001_catalog_locale.sql"
         ]
       }
+    }
+  },
+  "oems": {
+    "birdcoder": {
+      "version": "1.0.0",
+      "checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "files": []
+    },
+    "aidaxuesheng": {
+      "version": "1.0.0",
+      "checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "files": []
     }
   }
 }
