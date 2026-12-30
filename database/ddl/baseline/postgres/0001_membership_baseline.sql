@@ -1014,7 +1014,7 @@ CREATE TRIGGER trg_membership_daily_reward_updated
     BEFORE UPDATE ON membership_daily_reward
     FOR EACH ROW EXECUTE FUNCTION fn_membership_set_updated_at();
 
--- folded migration: migrations/postgres/0002_change_log_text_ids.up.sql
+-- baseline legacy block: migrations/postgres/0002_change_log_text_ids.up.sql
 -- sdkwork:migration
 -- id: 0002_change_log_text_ids
 -- engine: postgres
