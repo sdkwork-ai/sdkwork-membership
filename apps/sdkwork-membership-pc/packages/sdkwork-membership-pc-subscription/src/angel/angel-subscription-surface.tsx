@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Award, Check, Minus, RefreshCw } from "lucide-react";
+import { Award, RefreshCw } from "lucide-react";
 import { EmptyState, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
+import { SdkworkSubscriptionCatalogPlanCard } from "../components/subscription-catalog-plan-card";
+import type { SdkworkSubscriptionCatalogPlanCardFeature } from "../components/subscription-catalog-plan-card";
 import { SdkworkProgramContactPanel } from "../program-contact";
 
 import {
@@ -265,7 +267,7 @@ export function SdkworkAngelSubscriptionSurface({
             </div>
           ) : null}
 
-          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {cards.map(({ pkg, tier, benefits }) => {
               const priceLabel = formatAngelPackagePrice(pkg.price, locale);
               const originalPriceLabel = pkg.originalPrice
@@ -273,108 +275,60 @@ export function SdkworkAngelSubscriptionSurface({
                 : undefined;
               const disabled = !program.enabled || tier === undefined || !tier.purchasable;
               const remaining = remainingSlots(tier);
+              const highlightLabel = remaining === null
+                ? translate("token_plan.angel.unlimitedSlots", "名额不限")
+                : `${translate("token_plan.angel.remaining", "剩余名额")} ${remaining}`;
+              const capacityLabel = tier && tier.maxMembers > 0
+                ? `${translate("token_plan.angel.capacity", "名额上限")} ${tier.maxMembers}`
+                : translate("token_plan.angel.noCap", "未设置上限");
+              const giftQuotaLabel = pkg.giftQuotaAmount > 0
+                ? translate("token_plan.angel.giftQuota", "赠送平台 AI 额度")
+                  + ` ${pkg.giftQuotaAmount.toLocaleString(locale)}`
+                : translate("token_plan.angel.noGiftQuota", "不赠送平台额度");
+              const features: SdkworkSubscriptionCatalogPlanCardFeature[] = [
+                {
+                  included: pkg.giftQuotaAmount > 0,
+                  text: giftQuotaLabel,
+                },
+                ...benefits.map((benefit) => ({
+                  included: isRightIncluded(benefit),
+                  text: resolveRightLabel(benefit),
+                })),
+              ];
               return (
-                <article
-                  className="flex flex-col rounded-3xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-                  data-angel-package={pkg.id}
-                  data-angel-plan-rank={pkg.planRank}
+                <SdkworkSubscriptionCatalogPlanCard
+                  actionDisabled={disabled}
+                  actionLabel={resolveButtonLabel(tier)}
+                  dataAttributes={{
+                    "data-angel-package": pkg.id,
+                    "data-angel-plan-rank": String(pkg.planRank),
+                  }}
+                  description={pkg.description}
+                  features={features}
+                  highlightLabel={highlightLabel}
+                  highlightSecondary={capacityLabel}
                   key={pkg.id}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-lg font-bold text-zinc-900 dark:text-white">{pkg.name}</h3>
-                    {pkg.recommended ? (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
-                        {translate("token_plan.angel.recommended", "推荐")}
-                      </span>
-                    ) : null}
-                  </div>
-                  {pkg.description ? (
-                    <p className="mt-2 min-h-10 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
-                      {pkg.description}
-                    </p>
-                  ) : null}
-
-                  <div className="mt-4 flex items-baseline gap-2">
-                    <span className="text-3xl font-black text-zinc-900 dark:text-white">{priceLabel}</span>
-                    <span className="text-sm text-zinc-500 dark:text-zinc-400">{resolvePeriodLabel(pkg)}</span>
-                    {originalPriceLabel ? (
-                      <span className="text-sm text-zinc-400 line-through dark:text-zinc-500">{originalPriceLabel}</span>
-                    ) : null}
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between rounded-2xl border border-amber-100 bg-amber-50/60 px-4 py-2 text-sm dark:border-amber-500/15 dark:bg-amber-500/5">
-                    <span className="font-medium text-amber-800 dark:text-amber-200">
-                      {remaining === null
-                        ? translate("token_plan.angel.unlimitedSlots", "名额不限")
-                        : `${translate("token_plan.angel.remaining", "剩余名额")} ${remaining}`}
-                    </span>
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {tier && tier.maxMembers > 0
-                        ? `${translate("token_plan.angel.capacity", "名额上限")} ${tier.maxMembers}`
-                        : translate("token_plan.angel.noCap", "未设置上限")}
-                    </span>
-                  </div>
-
-                  <ul className="mt-4 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
-                    {benefits.map((benefit) => {
-                      const included = isRightIncluded(benefit);
-                      return (
-                        <li className="flex items-start gap-2" key={`${pkg.id}-${benefit.key}`}>
-                          {included ? (
-                            <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          ) : (
-                            <Minus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" />
-                          )}
-                          <span>{resolveRightLabel(benefit)}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-
-                  <div className="mt-4 rounded-2xl border border-zinc-100 bg-zinc-50 px-4 py-3 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-                    {pkg.giftQuotaAmount > 0
-                      ? translate("token_plan.angel.giftQuota", "赠送平台 AI 额度")
-                        + ` ${pkg.giftQuotaAmount.toLocaleString(locale)}`
-                      : translate("token_plan.angel.noGiftQuota", "不赠送平台额度")}
-                  </div>
-
-                  {pkg.tags.length > 0 ? (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {pkg.tags.slice(0, 3).map((tag) => (
-                        <span
-                          className="rounded-full border border-zinc-200 px-2 py-0.5 text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400"
-                          key={`${pkg.id}-${tag}`}
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <button
-                    className={`mt-5 w-full rounded-full py-3 text-sm font-bold transition-colors ${
-                      disabled
-                        ? "cursor-not-allowed bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500"
-                        : "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-100"
-                    }`}
-                    disabled={disabled}
-                    onClick={() => {
-                      onSelectPackage({
-                        packageId: pkg.id,
-                        packageNumericId: pkg.numericId,
-                        name: pkg.name,
-                        priceLabel,
-                        ...(originalPriceLabel ? { originalPriceLabel } : {}),
-                        periodLabel: resolvePeriodLabel(pkg),
-                        durationDays: pkg.durationDays,
-                        membershipTierKey: resolveAngelMembershipTierKey(pkg.planRank),
-                      });
-                    }}
-                    type="button"
-                  >
-                    {resolveButtonLabel(tier)}
-                  </button>
-                </article>
+                  name={pkg.name}
+                  onAction={() => {
+                    onSelectPackage({
+                      packageId: pkg.id,
+                      packageNumericId: pkg.numericId,
+                      name: pkg.name,
+                      priceLabel,
+                      ...(originalPriceLabel ? { originalPriceLabel } : {}),
+                      periodLabel: resolvePeriodLabel(pkg),
+                      durationDays: pkg.durationDays,
+                      membershipTierKey: resolveAngelMembershipTierKey(pkg.planRank),
+                    });
+                  }}
+                  originalPriceLabel={originalPriceLabel}
+                  periodLabel={resolvePeriodLabel(pkg)}
+                  priceLabel={priceLabel}
+                  recommended={pkg.recommended}
+                  recommendedLabel={translate("token_plan.angel.recommended", "推荐")}
+                  tags={pkg.tags}
+                  tone="amber"
+                />
               );
             })}
           </div>

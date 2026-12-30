@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureSdkworkMembershipAppServiceProvider } from "@sdkwork/membership-service";
 import { SdkworkThemeProvider } from "@sdkwork/ui-pc-react/theme";
 
 import type { SdkworkSubscriptionCatalogCheckoutModalProps } from "../src/subscription-catalog-host";
@@ -15,6 +16,10 @@ import type {
 } from "../src/team/team-subscription-port";
 
 const CHECKOUT_MODAL = (_props: SdkworkSubscriptionCatalogCheckoutModalProps) => null;
+
+afterEach(() => {
+  configureSdkworkMembershipAppServiceProvider(null);
+});
 
 /** One team package per plan/cycle pair, priced per seat like the catalog seed. */
 const TEAM_PACKAGES: readonly SdkworkTeamPackage[] = [
@@ -278,6 +283,35 @@ describe("team plan cards four billing options", () => {
       await waitFor(() => {
         expect(screen.getByText(`每席位 5,000 会员积分/${period}`)).toBeInTheDocument();
       });
+    }
+  });
+
+  it("shows plan benefits inside the shared card layout with aligned action slots", async () => {
+    const listBenefits = vi.fn(async ({ planId }: { planId?: string }) => ({
+      items: planId === "11"
+        ? [
+          { benefitKey: "standard_queue", displayValue: "共享标准通道", id: "1", name: "标准算力通道" },
+          { benefitKey: "no_watermark", id: "2", name: "去除品牌水印", usageLimit: 1 },
+        ]
+        : [],
+      pageInfo: { mode: "offset", page: 1, pageSize: 20, total: 2 },
+    }));
+    configureSdkworkMembershipAppServiceProvider((() => ({
+      memberships: { benefits: { list: listBenefits } },
+    })) as never);
+
+    renderCards(createPort(TEAM_GROUPS));
+
+    expect(await screen.findByText("标准算力通道")).toBeInTheDocument();
+    expect(screen.getByText("共享标准通道")).toBeInTheDocument();
+    expect(screen.getByText("去除品牌水印")).toBeInTheDocument();
+    expect(listBenefits).toHaveBeenCalledWith(expect.objectContaining({ planId: "11" }));
+
+    const cards = document.querySelectorAll("[data-team-plan-card]");
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.querySelector("[data-plan-action]")).not.toBeNull();
+      expect(card.querySelector("[data-plan-features]")).not.toBeNull();
     }
   });
 });

@@ -651,7 +651,7 @@ export function SdkworkTeamSubscriptionSurface({
 
   return (
     <div
-      className="mx-auto w-full max-w-7xl px-4 pb-10 md:px-6 lg:px-8"
+      className="mx-auto w-full max-w-7xl px-6 pb-10"
       data-team-plan-surface
     >
       <CheckoutModal

@@ -1,7 +1,10 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { Check, Minus, Plus, Sparkles, Ticket, UsersRound } from "lucide-react";
+import { Minus, Plus, UsersRound } from "lucide-react";
 import { Button, EmptyState, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
 
+import { SdkworkSubscriptionCatalogPlanCard } from "../components/subscription-catalog-plan-card";
+import type { SdkworkSubscriptionCatalogPlanCardFeature } from "../components/subscription-catalog-plan-card";
+import { loadSdkworkTeamPlanBenefitsByRank, type SdkworkTeamPlanBenefit } from "./team-plan-benefits";
 import { resolveTeamPlanErrorCopy } from "./team-plan-error-copy";
 import {
   buildTeamCycleOptions,
@@ -138,6 +141,40 @@ const CYCLE_HINT_COPY: Partial<Record<SdkworkTeamBillingCycle, { fallback: strin
   year: { fallback: "按年付费立省约 17%。", key: "token_plan.team.billing_annual_hint" },
 };
 
+function teamBenefitFeatures(
+  benefits: readonly SdkworkTeamPlanBenefit[],
+): SdkworkSubscriptionCatalogPlanCardFeature[] {
+  return benefits.map((benefit) => {
+    const rawDisplay = benefit.displayValue?.trim() ?? "";
+    const normalized = rawDisplay.toLowerCase();
+    const excluded = normalized === "none" || normalized === "not_included";
+    const generic =
+      normalized === ""
+      || normalized === "included"
+      || normalized === "none"
+      || normalized === "not_included";
+    const tag = !generic
+      ? rawDisplay
+      : benefit.usageLimit !== undefined && benefit.usageLimit > 1
+        ? benefit.usageLimit.toLocaleString("en-US")
+        : undefined;
+    return {
+      ...(tag ? { tag } : {}),
+      ...(excluded ? { included: false } : {}),
+      text: benefit.name || benefit.key,
+    };
+  });
+}
+
+function fallbackTeamFeatures(
+  copy: (key: string, fallback: string) => string,
+): SdkworkSubscriptionCatalogPlanCardFeature[] {
+  return [
+    { text: copy("token_plan.team.benefit_billing", "一个组织一张账单") },
+    { text: copy("token_plan.team.benefit_assign", "管理员可将席位分配给团队成员") },
+  ];
+}
+
 /**
  * Team plan cards: one column per catalog plan, priced per seat.
  *
@@ -169,6 +206,9 @@ export function SdkworkTeamPlanCards({
   const copy = useSdkworkTeamTranslate();
   const [packages, setPackages] = useState<readonly SdkworkTeamPackage[]>([]);
   const [packageGroups, setPackageGroups] = useState<readonly SdkworkTeamPackageGroup[]>([]);
+  const [benefitsByRank, setBenefitsByRank] = useState<
+    Readonly<Record<number, readonly SdkworkTeamPlanBenefit[]>>
+  >({});
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<SdkworkTeamSubscriptionError | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -181,6 +221,7 @@ export function SdkworkTeamPlanCards({
     let active = true;
     setIsLoading(true);
     setLoadError(null);
+    setBenefitsByRank({});
 
     // Packages are the saleable rows; groups only name the billing options. A
     // membership deployment that does not serve groups yet must not fail the
@@ -190,10 +231,19 @@ export function SdkworkTeamPlanCards({
       port.listPackageGroups().catch((): readonly SdkworkTeamPackageGroup[] => []),
     ])
       .then(([items, groups]) => {
-        if (active) {
-          setPackages(items);
-          setPackageGroups(groups);
+        if (!active) {
+          return;
         }
+        setPackages(items);
+        setPackageGroups(groups);
+        const ranks = items
+          .map((item) => Number(item.planRank))
+          .filter((rank) => Number.isFinite(rank) && rank > 0);
+        void loadSdkworkTeamPlanBenefitsByRank(ranks).then((benefits) => {
+          if (active) {
+            setBenefitsByRank(benefits);
+          }
+        });
       })
       .catch((error: unknown) => {
         if (active) {
@@ -386,7 +436,7 @@ export function SdkworkTeamPlanCards({
 
       {!isLoading && !loadError && plans.length > 0 ? (
         <div
-          className="sdkwork-team-plan-grid grid grid-cols-1 gap-5 md:grid-cols-4"
+          className="sdkwork-team-plan-grid grid grid-cols-1 gap-6 md:grid-cols-4"
           data-team-plan-grid
           style={{
             // One row holds every plan up to four columns; a fifth plan wraps.
@@ -457,225 +507,218 @@ export function SdkworkTeamPlanCards({
               ? formatTeamCnyAmount(Number(activePackage.originalPrice))
               : null;
             const periodLabel = resolveCyclePeriodLabel(activeOption);
+            const pointsPeriodLabel = resolveCyclePointsPeriodLabel(activeOption);
+            const seatPointsAmount = Number(activePackage.seatPointsAmount);
+            const seatRangeLabel = formatSdkworkTeamCopy(
+              copy("token_plan.team.seat_range", "{{min}}–{{max}} 个席位"),
+              {
+                max: String(planBounds.max),
+                min: String(planBounds.min),
+              },
+            );
+            const pointsLabel = seatPointsAmount > 0
+              ? formatSdkworkTeamCopy(
+                copy("token_plan.team.points_included", "每席位 {{points}} 会员积分/{{period}}"),
+                {
+                  period: pointsPeriodLabel,
+                  points: seatPointsAmount.toLocaleString("en-US"),
+                },
+              )
+              : seatRangeLabel;
+            const planDescription = activePackage.description?.trim()
+              || copy("token_plan.team.plan_subtitle", "按席位计费，可分配给团队成员");
+            const benefits = benefitsByRank[group.planRank] ?? [];
+            const features = benefits.length > 0
+              ? teamBenefitFeatures(benefits)
+              : fallbackTeamFeatures(copy);
+            const planChangeNote = isDowngrade
+              ? copy(
+                "token_plan.team.downgrade_hint",
+                "不能降级到更低档位；请选择更高档位升级，或续费当前套餐。",
+              )
+              : isExpanding
+                ? planLocked
+                  ? copy(
+                    "token_plan.team.expand_plan_locked",
+                    "扩容仅支持当前订阅套餐；其他套餐请先升级订阅。",
+                  )
+                  : copy(
+                    "token_plan.team.add_seats_hint",
+                    "新增席位立即生效，按当前订阅周期内的席位单价计费；订阅周期保持不变。",
+                  )
+                : hasActiveSubscription && action === "upgrade"
+                  ? copy(
+                    "token_plan.team.upgrade_hint",
+                    "升级到所选套餐档位，已购席位数保持不变。",
+                  )
+                  : hasActiveSubscription && action === "renew"
+                    ? copy(
+                      "token_plan.team.renew_hint",
+                      "在当前订阅基础上续期，已购席位数保持不变。",
+                    )
+                    : null;
+            const showPlanChangeNote = isExpanding || hasActiveSubscription;
 
-            return (
-              <article
-                className={`flex min-w-0 flex-col rounded-3xl border bg-white p-5 shadow-sm transition-colors dark:bg-zinc-950 ${
-                  group.recommended
-                    ? "border-sky-500/60 ring-1 ring-sky-500/20"
-                    : "border-slate-200 dark:border-white/10"
-                }`}
-                data-team-plan-card={group.planId}
-                key={group.planId}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="min-w-0 truncate text-base font-semibold text-slate-950 dark:text-white">
-                    {group.planName}
-                  </h3>
-                  {group.recommended ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/10 px-2 py-1 text-[0.7rem] font-semibold text-sky-600 dark:text-sky-400">
-                      <Sparkles aria-hidden="true" className="h-3 w-3" />
-                      {copy("token_plan.team.recommended", "推荐")}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-3xl font-semibold tabular-nums text-slate-950 dark:text-white">
-                    {unitPrice}
-                  </span>
-                  <span className="text-sm text-slate-500 dark:text-slate-400">
-                    {copy("token_plan.team.per_seat", "/ 席位")}
-                    {periodLabel}
-                  </span>
-                  {originalPrice ? (
-                    <span className="text-sm tabular-nums text-slate-400 line-through dark:text-slate-500">
-                      {originalPrice}
-                    </span>
-                  ) : null}
-                </div>
-
-                {Number(activePackage.seatPointsAmount) > 0 ? (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    <Ticket aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    {formatSdkworkTeamCopy(
-                      copy("token_plan.team.points_included", "每席位 {{points}} 会员积分/{{period}}"),
-                      {
-                        period: resolveCyclePointsPeriodLabel(activeOption),
-                        points: Number(activePackage.seatPointsAmount).toLocaleString("en-US"),
-                      },
-                    )}
-                  </p>
-                ) : null}
-
-                <div className="mt-5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      className="text-sm font-medium text-slate-700 dark:text-slate-300"
-                      htmlFor={`team-seat-input-${group.planId}`}
-                    >
-                      {isExpanding
-                        ? copy("token_plan.team.seat_label_add", "增加的席位数")
-                        : copy("token_plan.team.seat_label", "席位数")}
-                    </label>
-                    <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                      <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
-                      {copy("token_plan.team.seat_unit", "个席位")}
-                    </span>
-                  </div>
-
-                  <div className="flex items-stretch gap-2">
-                    <button
-                      aria-label={`${copy("token_plan.team.seat_label", "席位数")} −`}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
-                      disabled={seats <= bounds.min || isPurchasing || planLocked}
-                      onClick={() => { stepSeat(group.planId, seats - 1, bounds) }}
-                      type="button"
-                    >
-                      <Minus aria-hidden="true" className="h-4 w-4" />
-                    </button>
-                    <input
-                      aria-describedby={`team-seat-hint-${group.planId}`}
-                      className="h-9 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-center text-sm font-semibold tabular-nums text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-white/10 dark:bg-zinc-900 dark:text-white"
-                      id={`team-seat-input-${group.planId}`}
-                      disabled={planLocked}
-                      inputMode="numeric"
-                      onBlur={() => { setSeatDraft(group.planId, String(seats)) }}
-                      onChange={(event) => {
-                        setSeatDraft(
-                          group.planId,
-                          event.target.value.replaceAll(/[^0-9]/g, "").slice(0, 5),
-                        );
-                      }}
-                      pattern="[0-9]*"
-                      type="text"
-                      value={draft}
-                    />
-                    <button
-                      aria-label={`${copy("token_plan.team.seat_label", "席位数")} +`}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
-                      disabled={seats >= bounds.max || isPurchasing || planLocked}
-                      onClick={() => { stepSeat(group.planId, seats + 1, bounds) }}
-                      type="button"
-                    >
-                      <Plus aria-hidden="true" className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  <p
-                    className="min-h-4 text-xs text-amber-600 dark:text-amber-400"
-                    id={`team-seat-hint-${group.planId}`}
-                    role="status"
+            const seatControls = (
+              <div className="space-y-2" data-team-seat-controls>
+                <div className="flex h-5 items-center justify-between gap-2">
+                  <label
+                    className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300"
+                    htmlFor={`team-seat-input-${group.planId}`}
                   >
-                    {isDowngrade
-                      ? copy(
-                        "token_plan.team.downgrade_hint",
-                        "不能降级到更低档位；请选择更高档位升级，或续费当前套餐。",
-                      )
-                      : parsedSeats < bounds.min
-                        ? formatSdkworkTeamCopy(
-                          copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
-                          { min: String(bounds.min) },
-                        )
-                        : null}
-                    {parsedSeats > bounds.max
+                    {isExpanding
+                      ? copy("token_plan.team.seat_label_add", "增加的席位数")
+                      : copy("token_plan.team.seat_label", "席位数")}
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400">
+                    <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
+                    {copy("token_plan.team.seat_unit", "个席位")}
+                  </span>
+                </div>
+
+                <div className="flex items-stretch gap-2">
+                  <button
+                    aria-label={`${copy("token_plan.team.seat_label", "席位数")} −`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    disabled={seats <= bounds.min || isPurchasing || planLocked}
+                    onClick={() => { stepSeat(group.planId, seats - 1, bounds) }}
+                    type="button"
+                  >
+                    <Minus aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                  <input
+                    aria-describedby={`team-seat-hint-${group.planId}`}
+                    className="h-9 w-full min-w-0 rounded-full border border-zinc-200 bg-white px-3 text-center text-sm font-semibold tabular-nums text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
+                    id={`team-seat-input-${group.planId}`}
+                    disabled={planLocked}
+                    inputMode="numeric"
+                    onBlur={() => { setSeatDraft(group.planId, String(seats)) }}
+                    onChange={(event) => {
+                      setSeatDraft(
+                        group.planId,
+                        event.target.value.replaceAll(/[^0-9]/g, "").slice(0, 5),
+                      );
+                    }}
+                    pattern="[0-9]*"
+                    type="text"
+                    value={draft}
+                  />
+                  <button
+                    aria-label={`${copy("token_plan.team.seat_label", "席位数")} +`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    disabled={seats >= bounds.max || isPurchasing || planLocked}
+                    onClick={() => { stepSeat(group.planId, seats + 1, bounds) }}
+                    type="button"
+                  >
+                    <Plus aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <p
+                  className="h-4 text-xs text-amber-600 dark:text-amber-400"
+                  id={`team-seat-hint-${group.planId}`}
+                  role="status"
+                >
+                  {isDowngrade
+                    ? copy(
+                      "token_plan.team.downgrade_hint",
+                      "不能降级到更低档位；请选择更高档位升级，或续费当前套餐。",
+                    )
+                    : parsedSeats < bounds.min
                       ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.seat_max_hint", "最多 {{max}} 个席位。"),
-                        { max: String(bounds.max) },
+                        copy("token_plan.team.seat_min_hint", "该套餐至少购买 {{min}} 个席位。"),
+                        { min: String(bounds.min) },
                       )
                       : null}
-                  </p>
-                </div>
+                  {parsedSeats > bounds.max
+                    ? formatSdkworkTeamCopy(
+                      copy("token_plan.team.seat_max_hint", "最多 {{max}} 个席位。"),
+                      { max: String(bounds.max) },
+                    )
+                    : null}
+                </p>
 
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-dashed border-slate-200 pt-4 dark:border-white/10">
-                  <span className="text-sm text-slate-500 dark:text-slate-400">
+                <div className="flex h-10 items-center justify-between gap-2 border-t border-dashed border-zinc-200 pt-2 dark:border-zinc-800">
+                  <span className="text-[13px] text-zinc-500 dark:text-zinc-400">
                     {copy("token_plan.team.total", "合计")}
                   </span>
-                  <span className="text-lg font-semibold tabular-nums text-slate-950 dark:text-white">
+                  <span className="text-lg font-semibold tabular-nums text-zinc-950 dark:text-white">
                     {formatTeamCnyAmount(total)}
                   </span>
                 </div>
 
-                {isExpanding ? (
-                  <p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    {planLocked
-                      ? copy(
-                        "token_plan.team.expand_plan_locked",
-                        "扩容仅支持当前订阅套餐；其他套餐请先升级订阅。",
-                      )
-                      : copy(
-                        "token_plan.team.add_seats_hint",
-                        "新增席位立即生效，按当前订阅周期内的席位单价计费；订阅周期保持不变。",
-                      )}
-                  </p>
-                ) : hasActiveSubscription && action !== "purchase" ? (
+                {showPlanChangeNote ? (
                   <p
-                    className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400"
+                    className="line-clamp-2 h-10 text-xs leading-5 text-zinc-500 dark:text-zinc-400"
                     data-team-plan-change-hint
                   >
-                    {action === "upgrade"
-                      ? copy(
-                        "token_plan.team.upgrade_hint",
-                        "升级到所选套餐档位，已购席位数保持不变。",
-                      )
-                      : copy(
-                        "token_plan.team.renew_hint",
-                        "在当前订阅基础上续期，已购席位数保持不变。",
-                      )}
+                    {planChangeNote ?? ""}
                   </p>
                 ) : null}
+              </div>
+            );
 
-                <Button
-                  className="mt-4 w-full disabled:cursor-not-allowed disabled:opacity-40"
-                  disabled={isPurchasing || planLocked || draftOutOfBounds}
-                  loading={isPurchasing}
-                  onClick={() => {
-                    handleBuy({
-                      mode,
-                      action,
-                      packageId: activePackage.id,
-                      packageName: activePackage.name,
-                      periodLabel: `${formatSdkworkTeamCopy(
-                        copy("token_plan.team.checkout_seats", "{{seats}} 个席位"),
-                        { seats: String(seats) },
-                      )} · ${periodLabel}`,
-                      seats,
-                      total,
-                      ...(activePackage.originalPrice
-                        ? {
-                          originalPriceLabel: formatTeamCnyAmount(
-                            Number(activePackage.originalPrice) * seats,
-                          ),
-                        }
-                        : {}),
-                    }, activePackage.id);
-                  }}
-                  type="button"
-                >
-                  <Check aria-hidden="true" className="h-4 w-4" />
-                  {!isSignedIn
-                    ? copy("token_plan.team.sign_in_to_subscribe", "登录后订阅")
-                    : isExpanding
+            return (
+              <SdkworkSubscriptionCatalogPlanCard
+                actionDisabled={isPurchasing || planLocked || draftOutOfBounds}
+                actionLabel={!isSignedIn
+                  ? copy("token_plan.team.sign_in_to_subscribe", "登录后订阅")
+                  : isExpanding
+                    ? formatSdkworkTeamCopy(
+                      copy("token_plan.team.add_seats", "增加 {{seats}} 个席位"),
+                      { seats: String(seats) },
+                    )
+                    : action === "upgrade"
                       ? formatSdkworkTeamCopy(
-                        copy("token_plan.team.add_seats", "增加 {{seats}} 个席位"),
-                        { seats: String(seats) },
+                        copy("token_plan.team.upgrade_plan", "升级到 {{plan}}"),
+                        { plan: group.planName },
                       )
-                      : action === "upgrade"
+                      : action === "renew"
                         ? formatSdkworkTeamCopy(
-                          copy("token_plan.team.upgrade_plan", "升级到 {{plan}}"),
-                          { plan: group.planName },
+                          copy("token_plan.team.renew_seats", "续费 {{seats}} 个席位"),
+                          { seats: String(seats) },
                         )
-                        : action === "renew"
-                          ? formatSdkworkTeamCopy(
-                            copy("token_plan.team.renew_seats", "续费 {{seats}} 个席位"),
-                            { seats: String(seats) },
-                          )
-                          : formatSdkworkTeamCopy(
-                            copy("token_plan.team.buy_seats", "订阅 {{seats}} 个席位"),
-                            { seats: String(seats) },
-                          )}
-                </Button>
-              </article>
+                        : formatSdkworkTeamCopy(
+                          copy("token_plan.team.buy_seats", "订阅 {{seats}} 个席位"),
+                          { seats: String(seats) },
+                        )}
+                actionLoading={isPurchasing}
+                dataAttributes={{ "data-team-plan-card": group.planId }}
+                description={planDescription}
+                extra={seatControls}
+                features={features}
+                highlightLabel={pointsLabel}
+                highlightSecondary={seatRangeLabel}
+                key={group.planId}
+                name={group.planName}
+                onAction={() => {
+                  handleBuy({
+                    mode,
+                    action,
+                    packageId: activePackage.id,
+                    packageName: activePackage.name,
+                    periodLabel: `${formatSdkworkTeamCopy(
+                      copy("token_plan.team.checkout_seats", "{{seats}} 个席位"),
+                      { seats: String(seats) },
+                    )} · ${periodLabel}`,
+                    seats,
+                    total,
+                    ...(activePackage.originalPrice
+                      ? {
+                        originalPriceLabel: formatTeamCnyAmount(
+                          Number(activePackage.originalPrice) * seats,
+                        ),
+                      }
+                      : {}),
+                  }, activePackage.id);
+                }}
+                originalPriceLabel={originalPrice ?? undefined}
+                periodLabel={`${copy("token_plan.team.per_seat", "/ 席位")}${periodLabel}`}
+                priceLabel={unitPrice}
+                recommended={group.recommended}
+                recommendedLabel={copy("token_plan.team.recommended", "推荐")}
+                tone="sky"
+              />
             );
           })}
         </div>

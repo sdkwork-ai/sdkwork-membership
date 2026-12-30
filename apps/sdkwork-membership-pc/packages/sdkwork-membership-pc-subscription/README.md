@@ -53,6 +53,16 @@ Static fixtures in `subscription-catalog-content.ts` are offline fallbacks only;
 - With `team`, the page renders the 个人订阅 / 团队订阅 audience switch above the personal hero and mounts the team seat surface when the team audience is selected (`[data-token-plan-audience-tabs]`, `[data-team-plan-surface]`).
 - Without `team`, the page is exactly the personal catalog it renders today.
 
+Personal, team, angel and private-board plans all render the shared
+`SdkworkSubscriptionCatalogPlanCard` layout: the same title, price,
+description, highlight block and action areas, with fixed heights above the
+purchase button so every button in a row sits on one horizontal line. The
+audience tone supplies the accent color; audience features stay inside the
+audience-specific slots (team seat stepper and total, angel/board capacity and
+remaining places, benefits below the button). Team plan benefits are read from
+the membership app API by plan rank, matching the personal, angel and board
+benefit lists.
+
 The package still owns no transport. Everything the team surface needs arrives
 through `SdkworkTeamSubscriptionPort` (`./catalog`), which the host implements
 with its own generated SDK clients:

@@ -140,9 +140,9 @@ export function SdkworkSubscriptionCatalogPlanCard({
       data-plan-card
       {...dataAttributes}
     >
-      <div className="flex min-h-7 items-start justify-between gap-2">
+      <div className="flex h-7 items-start justify-between gap-2">
         <h3
-          className="min-w-0 truncate text-[20px] font-bold text-zinc-900 dark:text-white"
+          className="min-w-0 truncate text-[20px] font-bold leading-7 text-zinc-900 dark:text-white"
           title={name}
         >
           {name}
@@ -157,12 +157,12 @@ export function SdkworkSubscriptionCatalogPlanCard({
       </div>
 
       <div className="mb-2 mt-3 flex h-11 items-baseline whitespace-nowrap">
-        {price.prefix ? (
-          <span className="mr-1 text-[16px] font-medium text-zinc-900 dark:text-white">
-            {price.prefix}
-          </span>
-        ) : null}
-        <span className="text-[40px] font-black leading-none text-zinc-900 dark:text-white">
+        <span
+          className={`text-[40px] font-black leading-none text-zinc-900 dark:text-white ${
+            price.prefix ? "first-letter:text-[16px] first-letter:font-medium" : ""
+          }`}
+        >
+          {price.prefix ?? ""}
           {price.amount}
         </span>
         {periodLabel || originalPriceLabel ? (
@@ -183,14 +183,14 @@ export function SdkworkSubscriptionCatalogPlanCard({
       </p>
 
       <div className="mb-6 mt-4 flex h-[84px] flex-col justify-center rounded-2xl border border-zinc-100 bg-zinc-50 p-4 dark:border-zinc-800/50 dark:bg-zinc-950">
-        <div className="flex items-center gap-1.5 text-[14px] font-bold text-zinc-900 dark:text-white">
+        <div className="flex items-center gap-1.5 text-[14px] leading-5 font-bold text-zinc-900 dark:text-white">
           <Sparkles aria-hidden="true" className={`shrink-0 ${palette.icon}`} size={14} />
           <span className="min-w-0 truncate" title={highlightLabel}>
             {highlightLabel}
           </span>
         </div>
         <div
-          className="mt-1.5 min-h-[18px] truncate text-[12px] font-medium text-zinc-500 dark:text-zinc-400"
+          className="mt-1.5 min-h-[18px] truncate text-[12px] leading-[18px] font-medium text-zinc-500 dark:text-zinc-400"
           title={highlightSecondary || undefined}
         >
           {highlightSecondary ?? ""}

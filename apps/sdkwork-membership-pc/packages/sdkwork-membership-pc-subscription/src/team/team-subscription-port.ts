@@ -120,6 +120,8 @@ export interface SdkworkTeamPackage {
    */
   readonly packageGroupId?: string;
   readonly name: string;
+  /** Catalog package description shown under the plan title. */
+  readonly description?: string;
   readonly planId: string;
   readonly planName?: string;
   readonly planRank: string;
