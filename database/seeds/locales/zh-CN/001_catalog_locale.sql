@@ -181,22 +181,43 @@ UPDATE membership_benefit_definition SET name = '可退出轮次', description =
 UPDATE membership_benefit_definition SET name = '下一轮跟投资格', description = '是否可在下一轮融资中跟投。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'angel_next_round_co_invest';
 UPDATE membership_benefit_definition SET name = '公司优先回购权', description = '公司是否对天使权益享有优先回购权。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'angel_priority_repurchase';
 
+-- Private board memberships (three tiers).
 UPDATE membership_benefit_definition SET name = '可加入私董会社群', description = '可加入经实名认证的私董会社群与会员网络。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_community_access';
-UPDATE membership_benefit_definition SET name = '私董会闭门活动', description = '每季度参加私董会闭门沙龙与专题活动。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_closed_door';
-UPDATE membership_benefit_definition SET name = '同侪私董顾问', description = '每月一次与私董会成员的同侪顾问交流。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_advisory';
-UPDATE membership_benefit_definition SET name = '资源对接网络', description = '在私董会网络内获得投融资、供应链与人才引荐。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_network';
-UPDATE membership_benefit_definition SET name = '专属会员服务', description = '为私董会会员配备专属会员经理。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_dedicated_service';
-
+UPDATE membership_benefit_definition SET name = '私董会闭门活动', description = '私董会闭门沙龙与专题活动；具体场次以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_closed_door';
+UPDATE membership_benefit_definition SET name = '同侪私董顾问', description = '与私董会成员的同侪顾问交流；具体频率与小组形式以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_advisory';
+UPDATE membership_benefit_definition SET name = '资源对接网络', description = '私董会网络内的资源推荐与对接；具体范围以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_network';
+UPDATE membership_benefit_definition SET name = '专属会员服务', description = '为私董会会员配备专属会员经理或顾问；具体响应标准以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_dedicated_service';
+UPDATE membership_benefit_definition SET name = '线上闭门沙龙', description = '每个会员年度 6 场线上闭门沙龙，可观看回放。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_online_salon';
+UPDATE membership_benefit_definition SET name = '年度峰会席位', description = '年度私董会峰会门票；可在本企业内报备转让。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_summit_seat';
+UPDATE membership_benefit_definition SET name = '固定同侪私董小组', description = '10–12 位同量级成员组成固定小组，全年 8 次小组会，至少 2 次线下。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_group';
+UPDATE membership_benefit_definition SET name = '远见专属小组/私享晚宴', description = '8–10 位远见会员的专属闭门小组与私享晚宴，全年 6 次。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_executive_group';
+UPDATE membership_benefit_definition SET name = '城市闭门活动/企业参访', description = '领航与远见会员可参加的城市闭门活动及企业参访。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_city_salon';
+UPDATE membership_benefit_definition SET name = '深度企业参访', description = '远见会员专属的年度 2 次深度企业参访。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_deep_visit';
+UPDATE membership_benefit_definition SET name = '1 对 1 私董顾问', description = '与平台匹配的私董顾问进行 1 对 1 顾问会谈，次数以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_private_advisory';
+UPDATE membership_benefit_definition SET name = '核心团队战略工作坊', description = '面向会员核心团队（6–10 人）的 1 天战略工作坊。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_enterprise_workshop';
+UPDATE membership_benefit_definition SET name = '资源需求发布', description = '在私董会网络内发布资源需求，次数以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_requests';
+UPDATE membership_benefit_definition SET name = '定向资源撮合', description = '由会员服务团队筛选并安排的定向引荐，次数以所购档位为准。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_matching';
+UPDATE membership_benefit_definition SET name = '深度资源推进', description = '对重点资源需求进行多次跟进，并形成书面下一步计划。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_deep_matching';
+UPDATE membership_benefit_definition SET name = '高管观察席', description = '会员可指定本企业高管参加指定线下活动的观察席位。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_executive_guest';
+UPDATE membership_benefit_definition SET name = '品牌内容机会', description = '平台审核后发布 1 次会员观点或案例；不承诺阅读量或商业转化。', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_brand_feature';
 UPDATE membership_package_group SET name = '天使会员', description = '按等级一次性购买，至对应轮次退出', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-tiers';
 
 UPDATE membership_package SET name = '普通天使会员', description = '可在 A 轮退出（非强制），无下一轮跟投资格，不赠送额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-standard';
 UPDATE membership_package SET name = '黄金天使会员', description = '可在 B 轮退出（非强制），公司优先回购权，赠送 20,000 平台额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-gold';
 UPDATE membership_package SET name = '钻石天使会员', description = '可在 C 轮退出（非强制），下一轮跟投资格，赠送 100,000 平台额度。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-diamond';
 
--- Private board membership
-UPDATE membership_plan SET name = '私董会会员', description = '私董会会员：加入私董会社群，参加闭门活动、同侪顾问与资源对接。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board';
-UPDATE membership_plan_version SET title = '私董会会员', description = '私董会社群准入、闭门活动、同侪顾问与资源对接。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-v1';
+-- Private board memberships (three tiers)
+UPDATE membership_plan SET name = '私董会·启航会员', description = '私董会·启航会员：实名社群、全年 6 场线上闭门沙龙、年度峰会 1 席、会员资源需求墙与工作日会员服务。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-essential';
+UPDATE membership_plan SET name = '私董会·领航会员', description = '私董会·领航会员：固定同侪私董小组、2 次 1 对 1 顾问、4 场城市闭门活动、定向资源撮合与专属会员经理。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board';
+UPDATE membership_plan SET name = '私董会·远见会员', description = '私董会·远见会员：远见专属小组、6 次 1 对 1 顾问、核心团队战略工作坊、深度参访与深度资源推进。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-vision';
+UPDATE membership_plan_version SET title = '私董会·启航会员', description = '实名社群、线上闭门沙龙、年度峰会席位与资源需求发布，适合初入私董会网络的创始人。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-essential-v1';
+UPDATE membership_plan_version SET title = '私董会·领航会员', description = '固定同侪私董小组、1 对 1 顾问、城市闭门活动、定向资源撮合与专属会员经理。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-v1';
+UPDATE membership_plan_version SET title = '私董会·远见会员', description = '远见专属小组、资深顾问 1 对 1、核心团队工作坊、深度企业参访与深度资源推进。', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-vision-v1';
 UPDATE membership_qualification_definition SET name = '私董会会员资格', description = '经审核的私董会会员身份，可加入私董会社群。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'private_board_member';
 UPDATE membership_qualification_definition SET name = '私董会社群准入', description = '可加入私董会社群；私董会会员与全部天使会员自动获得。', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'private_board_community_access';
-UPDATE membership_package_group SET name = '私董会会员', description = '一年期私董会社群会员', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-annual';
-UPDATE membership_package SET name = '私董会会员', description = '一年期私董会会员：社群准入、闭门活动、同侪顾问与资源对接。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-annual';
+UPDATE membership_package_group SET name = '私董会·启航会员（一年期）', description = '一年期启航会员：线上共学、峰会席位与基础资源链接', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-essential-annual';
+UPDATE membership_package_group SET name = '私董会·领航会员（一年期）', description = '一年期领航会员：固定小组、1 对 1 顾问与城市闭门活动', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-annual';
+UPDATE membership_package_group SET name = '私董会·远见会员（一年期）', description = '一年期远见会员：专属圈层、企业工作坊与深度资源推进', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-vision-annual';
+UPDATE membership_package SET name = '私董会·启航会员（一年期）', description = '一年期启航会员：实名社群、6 场线上闭门沙龙、年度峰会 1 席、资源需求发布与会员服务。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-essential-annual';
+UPDATE membership_package SET name = '私董会·领航会员（一年期）', description = '一年期领航会员：固定同侪私董小组、2 次 1 对 1 顾问、4 场城市闭门活动、定向资源撮合与专属会员经理。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-annual';
+UPDATE membership_package SET name = '私董会·远见会员（一年期）', description = '一年期远见会员：远见专属小组、6 次 1 对 1 顾问、核心团队战略工作坊、深度参访与深度资源推进。', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-vision-annual';

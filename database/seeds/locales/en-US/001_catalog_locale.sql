@@ -178,22 +178,75 @@ UPDATE membership_benefit_definition SET name = 'Exit option round', description
 UPDATE membership_benefit_definition SET name = 'Next-round co-investment', description = 'Whether the tier may co-invest in the next financing round.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'angel_next_round_co_invest';
 UPDATE membership_benefit_definition SET name = 'Company priority repurchase', description = 'Whether the company holds a priority repurchase right over the angel interest.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'angel_priority_repurchase';
 
-UPDATE membership_benefit_definition SET name = 'Private board community access', description = 'Join the verified private board community and its member network.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_community_access';
-UPDATE membership_benefit_definition SET name = 'Private board closed-door sessions', description = 'Quarterly closed-door private board sessions and briefings.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_closed_door';
-UPDATE membership_benefit_definition SET name = 'Peer advisory', description = 'Monthly peer advisory with other private board members.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_advisory';
-UPDATE membership_benefit_definition SET name = 'Resource network', description = 'Investment, supply-chain, and talent introductions inside the private board network.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_network';
-UPDATE membership_benefit_definition SET name = 'Dedicated member service', description = 'A named membership manager for the private board account.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_dedicated_service';
-
+-- Private board memberships (three tiers).
+UPDATE membership_benefit_definition SET name = 'Private board community access', description = 'Join the private board community and its verified member network.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_community_access';
+UPDATE membership_benefit_definition SET name = 'Private board closed-door sessions', description = 'Private board closed-door sessions and topical salons; the number of sessions depends on the membership tier.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_closed_door';
+UPDATE membership_benefit_definition SET name = 'Peer advisory', description = 'Peer advisory with other private board members, delivered according to the membership tier.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_advisory';
+UPDATE membership_benefit_definition SET name = 'Resource network', description = 'Resource introductions and member network access; the scope depends on the membership tier.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_network';
+UPDATE membership_benefit_definition SET name = 'Dedicated member service', description = 'A named membership manager or advisor for the private board account, with tier-specific service levels.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_dedicated_service';
+UPDATE membership_benefit_definition SET name = 'Private board online salons', description = 'Six online closed-door member salons per membership year, with recordings.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_online_salon';
+UPDATE membership_benefit_definition SET name = 'Annual summit seats', description = 'Seats to the annual private board summit; transferable inside the member organization with approval.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_summit_seat';
+UPDATE membership_benefit_definition SET name = 'Fixed peer advisory group', description = 'A fixed group of 10 to 12 peers meeting eight times per membership year, with at least two in-person sessions.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_peer_group';
+UPDATE membership_benefit_definition SET name = 'Vision private group and dinners', description = 'An exclusive group of 8 to 10 Vision members meeting six times per membership year, including private dinners.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_executive_group';
+UPDATE membership_benefit_definition SET name = 'City closed-door sessions and visits', description = 'City closed-door sessions and company visits available to Navigator and Vision members.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_city_salon';
+UPDATE membership_benefit_definition SET name = 'Deep company visits', description = 'Two deep company visits per membership year for Vision members.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_deep_visit';
+UPDATE membership_benefit_definition SET name = 'Private advisory sessions', description = 'One-to-one advisory sessions with a matched private board advisor.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_private_advisory';
+UPDATE membership_benefit_definition SET name = 'Core team strategy workshop', description = 'A one-day strategy workshop for the member core team of 6 to 10 people.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_enterprise_workshop';
+UPDATE membership_benefit_definition SET name = 'Resource requests', description = 'Resource requests posted to the private board network.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_requests';
+UPDATE membership_benefit_definition SET name = 'Curated introductions', description = 'Curated one-to-one introductions arranged by the membership team.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_resource_matching';
+UPDATE membership_benefit_definition SET name = 'Deep resource follow-through', description = 'Extended resource follow-through with at least three follow-ups and a written next step.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_deep_matching';
+UPDATE membership_benefit_definition SET name = 'Executive guest seats', description = 'Two observer seats for member executives at designated in-person sessions.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_executive_guest';
+UPDATE membership_benefit_definition SET name = 'Member brand feature', description = 'One reviewed member story or insight feature per membership year; reach and conversion are not guaranteed.', updated_at = CURRENT_TIMESTAMP WHERE benefit_code = 'private_board_brand_feature';
 UPDATE membership_package_group SET name = 'Angel membership', description = 'One-time angel membership by tier', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-angel-tiers';
 
 UPDATE membership_package SET name = 'Angel Standard', description = 'May exit at Series A (optional, not forced), no next-round co-investment right, no gifted quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-standard';
 UPDATE membership_package SET name = 'Angel Gold', description = 'May exit at Series B (optional, not forced), company priority repurchase right, 20,000 gifted quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-gold';
 UPDATE membership_package SET name = 'Angel Diamond', description = 'May exit at Series C (optional, not forced), next-round co-investment right, 100,000 gifted quota.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-angel-diamond';
 
--- Private board membership
-UPDATE membership_plan SET name = 'Private Board Member', description = 'Private board membership: join the private board community, quarterly closed-door sessions, peer advisory, and resource introductions.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board';
-UPDATE membership_plan_version SET title = 'Private Board Member', description = 'Private board community access, closed-door sessions, peer advisory, and resource introductions.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-v1';
+-- Private board memberships (three tiers)
+UPDATE membership_plan SET name = 'Private Board · Essential', description = 'Private Board Essential: verified community access, six online salons, an annual summit seat, resource requests, and weekday member service.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-essential';
+UPDATE membership_plan SET name = 'Private Board · Navigator', description = 'Private Board Navigator: a fixed peer advisory group, two private advisory sessions, four city closed-door sessions, curated introductions, and a dedicated member manager.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board';
+UPDATE membership_plan SET name = 'Private Board · Vision', description = 'Private Board Vision: an exclusive group, six private advisory sessions, a core team workshop, deep company visits, and priority resource follow-through.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-vision';
+UPDATE membership_plan_version SET title = 'Private Board · Essential', description = 'Verified community, online salons, summit seat, and resource requests for founders entering the private board network.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-essential-v1';
+UPDATE membership_plan_version SET title = 'Private Board · Navigator', description = 'A fixed peer advisory group, private advisory, city closed-door sessions, curated introductions, and a dedicated member manager.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-v1';
+UPDATE membership_plan_version SET title = 'Private Board · Vision', description = 'An exclusive group, senior private advisory, a core team workshop, deep company visits, and deep resource follow-through.', updated_at = CURRENT_TIMESTAMP WHERE id = 'plan-board-vision-v1';
 UPDATE membership_qualification_definition SET name = 'Private board member', description = 'Verified private board membership; the holder may join the private board community.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'private_board_member';
 UPDATE membership_qualification_definition SET name = 'Private board community access', description = 'Join the private board community. Granted to board members and every angel tier.', updated_at = CURRENT_TIMESTAMP WHERE qualification_code = 'private_board_community_access';
-UPDATE membership_package_group SET name = 'Private board membership', description = 'One-year private board community membership', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-annual';
-UPDATE membership_package SET name = 'Private Board Membership', description = 'One-year private board membership: community access, closed-door sessions, peer advisory, and resource introductions.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-annual';
+UPDATE membership_package_group SET name = 'Private Board · Essential (Annual)', description = 'One-year Essential private board membership', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-essential-annual';
+UPDATE membership_package_group SET name = 'Private Board · Navigator (Annual)', description = 'One-year Navigator private board membership', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-annual';
+UPDATE membership_package_group SET name = 'Private Board · Vision (Annual)', description = 'One-year Vision private board membership', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-group-board-vision-annual';
+UPDATE membership_package SET name = 'Private Board · Essential (Annual)', description = 'One-year Essential private board membership: online salons, summit seat, resource requests, and member service.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-essential-annual';
+UPDATE membership_package SET name = 'Private Board · Navigator (Annual)', description = 'One-year Navigator private board membership: fixed peer group, private advisory, city closed-door sessions, curated introductions, and a dedicated member manager.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-annual';
+UPDATE membership_package SET name = 'Private Board · Vision (Annual)', description = 'One-year Vision private board membership: exclusive group, senior advisory, team workshop, deep company visits, and deep resource follow-through.', updated_at = CURRENT_TIMESTAMP WHERE id = 'package-board-vision-annual';
+
+-- English display values for tier benefits
+UPDATE membership_plan_benefit AS pb
+SET grant_quantity = v.grant_quantity, updated_at = CURRENT_TIMESTAMP
+FROM (VALUES
+  ('plan-board-essential-v1-benefit-online-salon', '6 sessions/year'),
+  ('plan-board-essential-v1-benefit-summit-seat', '1 seat/year'),
+  ('plan-board-essential-v1-benefit-resource-requests', '4 requests/year'),
+  ('plan-board-essential-v1-benefit-dedicated-service', 'Weekday response within 24h'),
+  ('plan-board-v1-benefit-online-salon', '6 sessions/year'),
+  ('plan-board-v1-benefit-summit-seat', '2 seats/year'),
+  ('plan-board-v1-benefit-peer-group', '10–12 members, 8 sessions/year'),
+  ('plan-board-v1-benefit-city-salon', '4 sessions/year'),
+  ('plan-board-v1-benefit-private-advisory', '2 sessions/year (2h each)'),
+  ('plan-board-v1-benefit-resource-requests', 'Unlimited'),
+  ('plan-board-v1-benefit-resource-matching', '2 matches/year'),
+  ('plan-board-v1-benefit-dedicated-service', 'Dedicated member manager, 4h response'),
+  ('plan-board-vision-v1-benefit-online-salon', '6 sessions/year'),
+  ('plan-board-vision-v1-benefit-summit-seat', '4 seats/year'),
+  ('plan-board-vision-v1-benefit-executive-group', '8–10 members, 6 sessions/year'),
+  ('plan-board-vision-v1-benefit-city-salon', '6 sessions/year'),
+  ('plan-board-vision-v1-benefit-deep-visit', '2 visits/year'),
+  ('plan-board-vision-v1-benefit-private-advisory', '6 sessions/year (4 senior + 2 specialist)'),
+  ('plan-board-vision-v1-benefit-enterprise-workshop', '1 workshop/year (1 day, 6–10 people)'),
+  ('plan-board-vision-v1-benefit-resource-requests', 'Unlimited'),
+  ('plan-board-vision-v1-benefit-resource-matching', '6 matches/year'),
+  ('plan-board-vision-v1-benefit-deep-matching', '2 deep follow-throughs/year'),
+  ('plan-board-vision-v1-benefit-executive-guest', '2 seats (2 designated sessions each)'),
+  ('plan-board-vision-v1-benefit-brand-feature', '1 feature/year (reviewed)'),
+  ('plan-board-vision-v1-benefit-dedicated-service', 'Senior advisor/manager, 2h response')
+) AS v(id, grant_quantity)
+WHERE pb.id = v.id;

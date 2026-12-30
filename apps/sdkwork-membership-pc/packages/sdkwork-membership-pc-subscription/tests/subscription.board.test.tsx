@@ -29,7 +29,6 @@ const BOARD_GROUP = {
       giftQuotaAmount: "0",
       id: "811",
       name: "私董会会员",
-      originalPrice: "29800",
       packageGroupId: "801",
       planId: "plan-board",
       planName: "私董会会员",
@@ -55,15 +54,19 @@ const BENEFITS = [
   { benefitKey: "private_board_peer_advisory", displayValue: "included", id: "3", name: "同侪私董顾问" },
 ];
 
-function configureBoardService(program: typeof PROGRAM = PROGRAM) {
+function configureBoardService(
+  program: typeof PROGRAM = PROGRAM,
+  groups: ReadonlyArray<typeof BOARD_GROUP> = [BOARD_GROUP],
+  benefits: ReadonlyArray<(typeof BENEFITS)[number]> = BENEFITS,
+) {
   const retrieve = vi.fn().mockResolvedValue(program);
   const list = vi.fn().mockResolvedValue({
-    items: [BOARD_GROUP],
-    pageInfo: { mode: "offset", page: 1, pageSize: 100, total: 1 },
+    items: groups,
+    pageInfo: { mode: "offset", page: 1, pageSize: 100, total: groups.length },
   });
   const benefitsList = vi.fn().mockResolvedValue({
-    items: BENEFITS,
-    pageInfo: { mode: "offset", page: 1, pageSize: 20, total: 3 },
+    items: benefits,
+    pageInfo: { mode: "offset", page: 1, pageSize: 20, total: benefits.length },
   });
   configureSdkworkMembershipAppServiceProvider((() => ({
     memberships: {
@@ -124,4 +127,64 @@ describe("sdkwork-membership-pc-subscription private board surface", () => {
     const button = await screen.findByRole("button", { name: "名额已满" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
+  it("renders three ordered tiers and reports only the full tier as unavailable", async () => {
+    const basePackage = BOARD_GROUP.packages[0];
+    const essentialPackage = {
+      ...basePackage,
+      id: "812",
+      packageGroupId: "802",
+      planId: "plan-board-essential",
+      planName: "私董会·启航会员",
+      planRank: "10",
+      price: "9800",
+      recommended: false,
+      sortWeight: "10",
+    };
+    const visionPackage = {
+      ...basePackage,
+      id: "813",
+      packageGroupId: "803",
+      planId: "plan-board-vision",
+      planName: "私董会·远见会员",
+      planRank: "30",
+      price: "98000",
+      recommended: false,
+      sortWeight: "30",
+    };
+    const program = {
+      ...PROGRAM,
+      tiers: [
+        { planRank: 10, maxMembers: 150, memberCount: 10, purchasable: true },
+        { planRank: 20, maxMembers: 50, memberCount: 12, purchasable: true },
+        { planRank: 30, maxMembers: 20, memberCount: 20, purchasable: false },
+      ],
+    };
+    const navigatorPackage = { ...basePackage, planName: "私董会·领航会员" };
+    configureBoardService(program, [
+      { ...BOARD_GROUP, id: "802", name: "私董会·启航会员", packages: [essentialPackage] },
+      { ...BOARD_GROUP, id: "801", name: "私董会·领航会员", packages: [navigatorPackage] },
+      { ...BOARD_GROUP, id: "803", name: "私董会·远见会员", packages: [visionPackage] },
+    ]);
+    render(
+      <SdkworkThemeProvider defaultTheme="light">
+        <SdkworkBoardSubscriptionSurface
+          onSelectPackage={() => undefined}
+          program={program}
+          translate={translate}
+        />
+      </SdkworkThemeProvider>,
+    );
+
+    expect(await screen.findByText("私董会·领航会员")).toBeTruthy();
+    expect(await screen.findByText("私董会·启航会员")).toBeTruthy();
+    expect(await screen.findByText("私董会·远见会员")).toBeTruthy();
+    expect(await screen.findByText("剩余名额 140")).toBeTruthy();
+    expect(await screen.findByText("剩余名额 38")).toBeTruthy();
+    expect(await screen.findByText("剩余名额 0")).toBeTruthy();
+    expect(await screen.findByText("部分档位名额已满")).toBeTruthy();
+    expect(screen.queryByText("本期名额已满")).toBeNull();
+    const fullButton = await screen.findByRole("button", { name: "名额已满" });
+    expect((fullButton as HTMLButtonElement).disabled).toBe(true);
+  });
+
 });

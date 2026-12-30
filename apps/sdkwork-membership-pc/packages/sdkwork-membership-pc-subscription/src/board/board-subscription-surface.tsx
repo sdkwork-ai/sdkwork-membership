@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Minus, RefreshCw, UsersRound } from "lucide-react";
+import { RefreshCw, UsersRound } from "lucide-react";
 import { EmptyState, LoadingBlock, StatusNotice } from "@sdkwork/ui-pc-react";
+import { SdkworkSubscriptionCatalogPlanCard } from "../components/subscription-catalog-plan-card";
+import type { SdkworkSubscriptionCatalogPlanCardFeature } from "../components/subscription-catalog-plan-card";
 import { SdkworkProgramContactPanel } from "../program-contact";
 
 import {
@@ -78,8 +80,9 @@ export function SdkworkBoardSubscriptionSurface({
         benefits: catalog?.benefitsByRank[pkg.planRank] ?? [],
       }));
   }, [catalog?.benefitsByRank, catalog?.groups, program.tiers]);
-  const hasSoldOutTier = program.enabled
-    && cards.some(({ tier }) => tier !== undefined && !tier.purchasable);
+  const soldOutTiers = cards.filter(({ tier }) => tier !== undefined && !tier.purchasable);
+  const allSoldOut = cards.length > 0 && soldOutTiers.length === cards.length;
+  const someSoldOut = soldOutTiers.length > 0 && !allSoldOut;
 
   /**
    * The membership term the buyer is paying for. The catalog stores it in days
@@ -141,7 +144,7 @@ export function SdkworkBoardSubscriptionSurface({
               <p className="mt-1 max-w-2xl text-sm text-[var(--sdk-color-text-secondary)]">
                 {translate(
                   "token_plan.board.subtitle",
-                  "加入经实名认证的私董会社群，参与闭门沙龙、同侪私董顾问与资源对接。",
+                  "与同量级的一号位，把关键决策做对。三档会籍，按你当下最需要的深度选择。",
                 )}
               </p>
             </div>
@@ -151,17 +154,31 @@ export function SdkworkBoardSubscriptionSurface({
               {translate("token_plan.board.tierCaps", "名额有限")}
             </div>
             <div className="mt-0.5 text-xs text-[var(--sdk-color-text-muted)]">
-              {translate("token_plan.board.tierCapsHint", "名额售完即止")}
+              {translate("token_plan.board.tierCapsHint", "各档独立限员，售完即止")}
             </div>
           </div>
         </div>
 
-        {program.enabled && hasSoldOutTier ? (
+        {program.enabled && allSoldOut ? (
           <div className="mt-4">
             <StatusNotice title={translate("token_plan.board.soldOutTitle", "本期名额已满")} tone="warning">
               {translate(
                 "token_plan.board.soldOutHint",
                 "当前私董会会员名额已满，请联系平台了解下一期。",
+              )}
+            </StatusNotice>
+          </div>
+        ) : null}
+
+        {program.enabled && someSoldOut ? (
+          <div className="mt-4">
+            <StatusNotice
+              title={translate("token_plan.board.partialSoldOutTitle", "部分档位名额已满")}
+              tone="warning"
+            >
+              {translate(
+                "token_plan.board.partialSoldOutHint",
+                "已满档位不可继续购买，其他档位仍可正常加入。",
               )}
             </StatusNotice>
           </div>
@@ -198,7 +215,9 @@ export function SdkworkBoardSubscriptionSurface({
       {/* One package keeps the whole track: a lone card in a two-column grid
        * leaves an empty second track on a wide catalog. */}
       {!isLoading && !failed && cards.length > 0 ? (
-        <div className={`mt-6 grid grid-cols-1 gap-5 ${cards.length > 1 ? "md:grid-cols-2" : ""}`}>
+        <div className={`mt-6 grid grid-cols-1 gap-6 ${
+          cards.length > 2 ? "md:grid-cols-2 xl:grid-cols-3" : cards.length > 1 ? "md:grid-cols-2" : ""
+        }`}>
           {cards.map(({ pkg, tier, benefits }) => {
             const priceLabel = formatBoardPackagePrice(pkg.price, locale);
             const originalPriceLabel = pkg.originalPrice
@@ -208,115 +227,58 @@ export function SdkworkBoardSubscriptionSurface({
             const remaining = tier && tier.maxMembers > 0
               ? Math.max(tier.maxMembers - tier.memberCount, 0)
               : null;
+            const highlightLabel = remaining === null
+              ? translate("token_plan.board.unlimitedSlots", "名额不限")
+              : `${translate("token_plan.board.remaining", "剩余名额")} ${remaining}`;
+            const capacityLabel = tier && tier.maxMembers > 0
+              ? `${translate("token_plan.board.capacity", "名额上限")} ${tier.maxMembers}`
+              : translate("token_plan.board.noCap", "未设置上限");
+            const termLabel = `${translate("token_plan.board.termLabel", "会员年限")} ${resolvePeriodLabel(pkg)}`;
+            const giftQuotaLabel = pkg.giftQuotaAmount > 0
+              ? translate("token_plan.board.giftQuota", "赠送平台 AI 额度")
+                + ` ${pkg.giftQuotaAmount.toLocaleString(locale)}`
+              : translate("token_plan.board.noGiftQuota", "不赠送平台额度");
+            const features: SdkworkSubscriptionCatalogPlanCardFeature[] = [
+              {
+                included: pkg.giftQuotaAmount > 0,
+                text: giftQuotaLabel,
+              },
+              ...benefits.map((benefit) => ({
+                included: benefit.displayValue.trim().toLowerCase() !== "none",
+                text: resolveRightLabel(benefit),
+              })),
+            ];
             return (
-              <article
-                className="flex flex-col rounded-3xl border border-[var(--sdk-color-border-subtle)] bg-[var(--sdk-color-surface-panel)] p-6 shadow-sm"
-                data-board-package={pkg.id}
+              <SdkworkSubscriptionCatalogPlanCard
+                actionDisabled={disabled}
+                actionLabel={resolveButtonLabel(tier)}
+                dataAttributes={{ "data-board-package": pkg.id }}
+                description={pkg.description}
+                features={features}
+                highlightLabel={highlightLabel}
+                highlightSecondary={`${termLabel} · ${capacityLabel}`}
                 key={pkg.id}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-lg font-bold text-[var(--sdk-color-text-primary)]">{pkg.name}</h3>
-                  {pkg.recommended ? (
-                    <span className="rounded-full bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_14%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--sdk-color-brand-primary)]">
-                      {translate("token_plan.board.recommended", "推荐")}
-                    </span>
-                  ) : null}
-                </div>
-                {pkg.description ? (
-                  <p className="mt-2 min-h-10 text-sm leading-relaxed text-[var(--sdk-color-text-secondary)]">
-                    {pkg.description}
-                  </p>
-                ) : null}
-
-                <div className="mt-4 flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-[var(--sdk-color-text-primary)]">{priceLabel}</span>
-                  {originalPriceLabel ? (
-                    <span className="text-sm text-[var(--sdk-color-text-muted)] line-through">{originalPriceLabel}</span>
-                  ) : null}
-                </div>
-
-                {/* The term is the fact a buyer compares against the price, so it
-                 * gets its own labelled row instead of riding beside the amount. */}
-                <div className="mt-3 flex items-center justify-between rounded-2xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_22%,transparent)] bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_8%,transparent)] px-4 py-2 text-sm">
-                  <span className="font-medium text-[var(--sdk-color-text-primary)]">
-                    {translate("token_plan.board.termLabel", "会员年限")}
-                  </span>
-                  <span className="font-semibold text-[var(--sdk-color-brand-primary)]">{resolvePeriodLabel(pkg)}</span>
-                </div>
-
-                <div className="mt-3 flex items-center justify-between rounded-2xl border border-[color-mix(in_srgb,var(--sdk-color-brand-primary)_22%,transparent)] bg-[color-mix(in_srgb,var(--sdk-color-brand-primary)_8%,transparent)] px-4 py-2 text-sm">
-                  <span className="font-medium text-[var(--sdk-color-text-primary)]">
-                    {remaining === null
-                      ? translate("token_plan.board.unlimitedSlots", "名额不限")
-                      : `${translate("token_plan.board.remaining", "剩余名额")} ${remaining}`}
-                  </span>
-                  <span className="text-xs text-[var(--sdk-color-text-muted)]">
-                    {tier && tier.maxMembers > 0
-                      ? `${translate("token_plan.board.capacity", "名额上限")} ${tier.maxMembers}`
-                      : translate("token_plan.board.noCap", "未设置上限")}
-                  </span>
-                </div>
-
-                <ul className="mt-4 space-y-2 text-sm text-[var(--sdk-color-text-secondary)]">
-                  {benefits.map((benefit) => {
-                    const included = benefit.displayValue.trim().toLowerCase() !== "none";
-                    return (
-                      <li className="flex items-start gap-2" key={`${pkg.id}-${benefit.key}`}>
-                        {included ? (
-                          <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sdk-color-state-success)]" />
-                        ) : (
-                          <Minus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sdk-color-text-muted)]" />
-                        )}
-                        <span>{resolveRightLabel(benefit)}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                <div className="mt-4 rounded-2xl border border-[var(--sdk-color-border-subtle)] bg-[var(--sdk-color-surface-panel-muted)] px-4 py-3 text-sm text-[var(--sdk-color-text-secondary)]">
-                  {pkg.giftQuotaAmount > 0
-                    ? translate("token_plan.board.giftQuota", "赠送平台 AI 额度")
-                      + ` ${pkg.giftQuotaAmount.toLocaleString(locale)}`
-                    : translate("token_plan.board.noGiftQuota", "不赠送平台额度")}
-                </div>
-
-                {pkg.tags.length > 0 ? (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {pkg.tags.slice(0, 3).map((tag) => (
-                      <span
-                        className="rounded-full border border-[var(--sdk-color-border-subtle)] px-2 py-0.5 text-xs text-[var(--sdk-color-text-muted)]"
-                        key={`${pkg.id}-${tag}`}
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-
-                <button
-                  className={`mt-5 w-full rounded-full py-3 text-sm font-bold transition-colors ${
-                    disabled
-                      ? "cursor-not-allowed bg-[var(--sdk-color-surface-panel-muted)] text-[var(--sdk-color-text-muted)]"
-                      : "bg-[var(--sdk-color-brand-primary)] text-[var(--sdk-color-text-inverse)] hover:bg-[var(--sdk-color-brand-primary-hover)]"
-                  }`}
-                  disabled={disabled}
-                  onClick={() => {
-                    onSelectPackage({
-                      packageId: pkg.id,
-                      packageNumericId: pkg.numericId,
-                      name: pkg.name,
-                      priceLabel,
-                      ...(originalPriceLabel ? { originalPriceLabel } : {}),
-                      periodLabel: resolvePeriodLabel(pkg),
-                      durationDays: pkg.durationDays,
-                      membershipTierKey: resolveBoardMembershipTierKey(pkg.planRank),
-                    });
-                  }}
-                  type="button"
-                >
-                  {resolveButtonLabel(tier)}
-                </button>
-              </article>
+                name={pkg.name}
+                onAction={() => {
+                  onSelectPackage({
+                    packageId: pkg.id,
+                    packageNumericId: pkg.numericId,
+                    name: pkg.name,
+                    priceLabel,
+                    ...(originalPriceLabel ? { originalPriceLabel } : {}),
+                    periodLabel: resolvePeriodLabel(pkg),
+                    durationDays: pkg.durationDays,
+                    membershipTierKey: resolveBoardMembershipTierKey(pkg.planRank),
+                  });
+                }}
+                originalPriceLabel={originalPriceLabel}
+                periodLabel={resolvePeriodLabel(pkg)}
+                priceLabel={priceLabel}
+                recommended={pkg.recommended}
+                recommendedLabel={translate("token_plan.board.recommended", "推荐")}
+                tags={pkg.tags}
+                tone="brand"
+              />
             );
           })}
         </div>
