@@ -1,5 +1,9 @@
 # REVIEW-20261221: Team organization scope bridge for trusted gateway adapters
 
+> 历史记录（2026-12-30 更新）：Cloud Router 计费主体与团队席位准入已改为直接读取
+> 权威 IAM `iam_organization_membership`；`iam_gateway_membership` 投影已由
+> `sdkwork-cloudrouter` migration `0087_retire_iam_gateway_membership` 删除。
+
 - Status: implemented; membership repository unit test and downstream Cloud Router
   regression passed.
 - Scope: `sdkwork-membership-repository-sqlx` public read helper only. No schema,
