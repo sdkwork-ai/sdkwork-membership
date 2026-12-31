@@ -91,7 +91,7 @@ function splitPriceLabel(
   const trimmed = label.trim();
   const match = /^([¥$€£])(.*)$/u.exec(trimmed);
   if (match) {
-    return { prefix: match[1], amount: match[2] };
+    return { prefix: match[1], amount: match[2] ?? "" };
   }
   return { prefix: fallbackPrefix, amount: trimmed };
 }
