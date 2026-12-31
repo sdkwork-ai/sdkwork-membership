@@ -1,0 +1,561 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:42ed5cb12a55d3925d0d99d660308cf241f62afeefb6657c3ba2209b48db2951",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-membership-backend-sdk",
+  "sdkName": "sdkwork-membership-backend-sdk",
+  "title": "SDKWork Membership Backend API",
+  "sdkOwner": "sdkwork-membership",
+  "apiAuthority": "sdkwork-membership-backend-api",
+  "apiPrefix": "/backend/v3/api",
+  "surface": "backend-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": "SdkworkBackendClient",
+  "packageName": "@sdkwork/membership-backend-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/membership-backend-sdk",
+      "transportPackageName": "sdkwork-membership-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-membership-backend-sdk-typescript",
+      "generatedOutput": "sdkwork-membership-backend-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-membership-backend-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/membership-backend-sdk",
+      "status": "materialized",
+      "version": "0.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "memberships.entitlements",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "entitlements.list",
+          "callPath": "memberships.entitlements.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/entitlements",
+          "auth": "dual-token",
+          "summary": "Membership entitlements list."
+        }
+      ]
+    },
+    {
+      "name": "memberships.members",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "members.list",
+          "callPath": "memberships.members.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/members",
+          "auth": "dual-token",
+          "summary": "Membership members list."
+        },
+        {
+          "operationId": "members.retrieve",
+          "callPath": "memberships.members.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/members/{id}",
+          "auth": "dual-token",
+          "summary": "Membership member detail."
+        }
+      ]
+    },
+    {
+      "name": "memberships.members.status",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "members.status.update",
+          "callPath": "memberships.members.status.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/memberships/members/{id}/status",
+          "auth": "dual-token",
+          "summary": "Membership member status update."
+        }
+      ]
+    },
+    {
+      "name": "memberships.metaCatalog",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "metaCatalog.retrieve",
+          "callPath": "memberships.metaCatalog.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/meta/catalog",
+          "auth": "dual-token",
+          "summary": "Membership catalog enum reference."
+        }
+      ]
+    },
+    {
+      "name": "memberships.packageGroups",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "packageGroups.list",
+          "callPath": "memberships.packageGroups.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/package_groups",
+          "auth": "dual-token",
+          "summary": "Membership package groups list."
+        },
+        {
+          "operationId": "packageGroups.create",
+          "callPath": "memberships.packageGroups.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/package_groups",
+          "auth": "dual-token",
+          "summary": "Membership package group create."
+        },
+        {
+          "operationId": "packageGroups.update",
+          "callPath": "memberships.packageGroups.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/memberships/package_groups/{id}",
+          "auth": "dual-token",
+          "summary": "Membership package group update."
+        },
+        {
+          "operationId": "packageGroups.delete",
+          "callPath": "memberships.packageGroups.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/package_groups/{id}",
+          "auth": "dual-token",
+          "summary": "Membership package group delete."
+        }
+      ]
+    },
+    {
+      "name": "memberships.packages",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "packages.list",
+          "callPath": "memberships.packages.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/packages",
+          "auth": "dual-token",
+          "summary": "Membership packages list."
+        },
+        {
+          "operationId": "packages.create",
+          "callPath": "memberships.packages.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/packages",
+          "auth": "dual-token",
+          "summary": "Membership package create."
+        },
+        {
+          "operationId": "packages.update",
+          "callPath": "memberships.packages.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/memberships/packages/{id}",
+          "auth": "dual-token",
+          "summary": "Membership package update."
+        },
+        {
+          "operationId": "packages.delete",
+          "callPath": "memberships.packages.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/packages/{id}",
+          "auth": "dual-token",
+          "summary": "Membership package delete."
+        }
+      ]
+    },
+    {
+      "name": "memberships.plans",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "plans.list",
+          "callPath": "memberships.plans.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/plans",
+          "auth": "dual-token",
+          "summary": "Membership plans list."
+        },
+        {
+          "operationId": "plans.create",
+          "callPath": "memberships.plans.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/plans",
+          "auth": "dual-token",
+          "summary": "Membership plan create."
+        },
+        {
+          "operationId": "plans.update",
+          "callPath": "memberships.plans.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/memberships/plans/{id}",
+          "auth": "dual-token",
+          "summary": "Membership plan update."
+        },
+        {
+          "operationId": "plans.delete",
+          "callPath": "memberships.plans.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/plans/{id}",
+          "auth": "dual-token",
+          "summary": "Membership plan delete."
+        }
+      ]
+    },
+    {
+      "name": "memberships.programs",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "programs.retrieve",
+          "callPath": "memberships.programs.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/programs/{audience}",
+          "auth": "dual-token",
+          "summary": "Read a qualification program"
+        },
+        {
+          "operationId": "programs.update",
+          "callPath": "memberships.programs.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/memberships/programs/{audience}",
+          "auth": "dual-token",
+          "summary": "Update a qualification program"
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatAudit",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatAudit.list",
+          "callPath": "memberships.teamSeatAudit.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seats/audit",
+          "auth": "dual-token",
+          "summary": "List the append-only seat change log (failures included) within a full-organization seat-read scope."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatBlacklist",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatBlacklist.list",
+          "callPath": "memberships.teamSeatBlacklist.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seat_blacklist",
+          "auth": "dual-token",
+          "summary": "List the active member blacklist of an organization's team seat pool."
+        },
+        {
+          "operationId": "teamSeatBlacklist.create",
+          "callPath": "memberships.teamSeatBlacklist.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seat_blacklist",
+          "auth": "dual-token",
+          "summary": "Blacklist one member in an organization's team seat pool."
+        },
+        {
+          "operationId": "teamSeatBlacklist.delete",
+          "callPath": "memberships.teamSeatBlacklist.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/team_seat_blacklist/{userId}",
+          "auth": "dual-token",
+          "summary": "Remove one member from the seat blacklist."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatOverview",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatOverview.retrieve",
+          "callPath": "memberships.teamSeatOverview.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seats/overview",
+          "auth": "dual-token",
+          "summary": "Scoped commercial team-seat overview."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatPolicies",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatPolicies.list",
+          "callPath": "memberships.teamSeatPolicies.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seat_policies",
+          "auth": "dual-token",
+          "summary": "List department allocation policies of an organization's team seat pool."
+        },
+        {
+          "operationId": "teamSeatPolicies.create",
+          "callPath": "memberships.teamSeatPolicies.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seat_policies",
+          "auth": "dual-token",
+          "summary": "Create a department allocation policy for an organization."
+        },
+        {
+          "operationId": "teamSeatPolicies.update",
+          "callPath": "memberships.teamSeatPolicies.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/memberships/team_seat_policies/{policyId}",
+          "auth": "dual-token",
+          "summary": "Change the allocation type of a department policy."
+        },
+        {
+          "operationId": "teamSeatPolicies.delete",
+          "callPath": "memberships.teamSeatPolicies.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/team_seat_policies/{policyId}",
+          "auth": "dual-token",
+          "summary": "Delete a department policy, releasing or keeping its assigned members."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatPolicyDisposition",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatPolicyDisposition.delete",
+          "callPath": "memberships.teamSeatPolicyDisposition.delete",
+          "action": "delete",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seat_policies/{policyId}/delete",
+          "auth": "dual-token",
+          "summary": "Delete a department policy and return the seat disposition counts."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeats",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeats.list",
+          "callPath": "memberships.teamSeats.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seats",
+          "auth": "dual-token",
+          "summary": "Organization (team) seat assignments list (active and suspended occupied seats)."
+        },
+        {
+          "operationId": "teamSeats.create",
+          "callPath": "memberships.teamSeats.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats",
+          "auth": "dual-token",
+          "summary": "Assign an organization seat assignment."
+        },
+        {
+          "operationId": "teamSeats.retrieve",
+          "callPath": "memberships.teamSeats.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seats/{userId}",
+          "auth": "dual-token",
+          "summary": "Retrieve one member's seat detail and history inside the caller's management scope."
+        },
+        {
+          "operationId": "teamSeats.delete",
+          "callPath": "memberships.teamSeats.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/memberships/team_seats/{userId}",
+          "auth": "dual-token",
+          "summary": "Release an organization seat assignment."
+        },
+        {
+          "operationId": "teamSeats.reconcile",
+          "callPath": "memberships.teamSeats.reconcile",
+          "action": "reconcile",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats/reconcile",
+          "auth": "dual-token",
+          "summary": "Reconcile organization seats with the IAM roster."
+        },
+        {
+          "operationId": "teamSeats.allocate",
+          "callPath": "memberships.teamSeats.allocate",
+          "action": "allocate",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats/allocate",
+          "auth": "dual-token",
+          "summary": "Fill every free organization seat from the IAM roster."
+        },
+        {
+          "operationId": "teamSeats.login",
+          "callPath": "memberships.teamSeats.login",
+          "action": "login",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats/login",
+          "auth": "dual-token",
+          "summary": "Explicit LOGIN/use trigger for one member (DEPT_LOGIN allocation)."
+        },
+        {
+          "operationId": "teamSeats.export",
+          "callPath": "memberships.teamSeats.export",
+          "action": "export",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats/export",
+          "auth": "dual-token",
+          "summary": "Export commercial team seats inside the target management scope."
+        },
+        {
+          "operationId": "teamSeats.bulkRelease",
+          "callPath": "memberships.teamSeats.bulkRelease",
+          "action": "bulkRelease",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_seats/bulk_release",
+          "auth": "dual-token",
+          "summary": "Release multiple seats with per-item success/skipped/failed results."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeats.policy",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeats.policy.update",
+          "callPath": "memberships.teamSeats.policy.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/memberships/team_seats/policy",
+          "auth": "dual-token",
+          "summary": "Update the organization seat policy."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSeatUnmetCandidates",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSeatUnmetCandidates.list",
+          "callPath": "memberships.teamSeatUnmetCandidates.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_seat_policies/unmet",
+          "auth": "dual-token",
+          "summary": "List the read-only unmet candidates of auto department policies."
+        }
+      ]
+    },
+    {
+      "name": "memberships.teamSubscriptions",
+      "tag": "memberships",
+      "operations": [
+        {
+          "operationId": "teamSubscriptions.list",
+          "callPath": "memberships.teamSubscriptions.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/memberships/team_subscriptions",
+          "auth": "dual-token",
+          "summary": "Organization (team) subscriptions list."
+        },
+        {
+          "operationId": "teamSubscriptions.grant",
+          "callPath": "memberships.teamSubscriptions.grant",
+          "action": "grant",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_subscriptions/grant",
+          "auth": "dual-token",
+          "summary": "Open or extend an organization (team) seat subscription."
+        },
+        {
+          "operationId": "teamSubscriptions.shrink",
+          "callPath": "memberships.teamSubscriptions.shrink",
+          "action": "shrink",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_subscriptions/shrink",
+          "auth": "dual-token",
+          "summary": "Irreversibly shrink organization team seat capacity."
+        },
+        {
+          "operationId": "teamSubscriptions.expandSeats",
+          "callPath": "memberships.teamSubscriptions.expandSeats",
+          "action": "expandSeats",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/memberships/team_subscriptions/expand_seats",
+          "auth": "dual-token",
+          "summary": "Expand an organization (team) seat subscription without an order."
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/membership-backend-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-membership-backend-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": "node sdks/sdkwork-membership-backend-sdk/bin/generate-sdk.mjs",
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": []
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}
