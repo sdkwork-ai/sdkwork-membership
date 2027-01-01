@@ -10,7 +10,7 @@
     "appType": "APP_REACT",
     "versionSource": "package.json",
     "identifiers": {
-      "desktopAppId": "com.sdkwork.membership.pc.desktop",
+      "desktopAppId": "com.sdkwork.membership.pc",
       "containerImage": "registry.sdkwork.com/apps/sdkwork-membership-pc"
     },
     "officialWebsiteUrl": "https://sdkwork.com/apps/sdkwork-membership-pc"
