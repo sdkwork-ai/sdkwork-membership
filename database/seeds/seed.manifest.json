@@ -19,17 +19,17 @@
   ],
   "localeSets": {
     "zh-CN": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "required": true,
-      "checksum": "sha256:ce678009f8f26725715b7b955bd8926d704ae749e255c4469852f3045c0845e2",
+      "checksum": "sha256:0bd086e12257e0d090cb357df814c491b278bb314f7ccdb16af60c613c5db1dc",
       "files": [
         "locales/zh-CN/001_catalog_locale.sql"
       ]
     },
     "en-US": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "required": true,
-      "checksum": "sha256:c342c3af9e8e57e6aabcfbdda763c0e632ea8d8c50bd3986be04711630923ba4",
+      "checksum": "sha256:5abac13561358db4b21ac31ec9d2a189107fb1bf56dce30e2e5e34e6a17b7349",
       "files": [
         "locales/en-US/001_catalog_locale.sql"
       ]

@@ -98,12 +98,32 @@ describe("sdkwork-membership-pc-subscription private board surface", () => {
     );
 
     expect((await screen.findAllByText("私董会会员")).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/不含投资、融资/)).toBeTruthy();
     expect(await screen.findByText("可加入私董会社群")).toBeTruthy();
     expect(await screen.findByText("私董会闭门活动")).toBeTruthy();
     expect(await screen.findByText("剩余名额 38")).toBeTruthy();
     expect(await screen.findByText("添加企业微信，直接联系")).toBeTruthy();
     expect(await screen.findByText("sdkwork-board")).toBeTruthy();
     expect(retrieve).toHaveBeenCalledWith("board");
+  });
+
+  it("filters out benefits from another audience that shares a plan rank", async () => {
+    configureBoardService(PROGRAM, [BOARD_GROUP], [
+      ...BENEFITS,
+      { benefitKey: "angel_exit_round", displayValue: "A", id: "99", name: "可退出轮次" },
+    ]);
+    render(
+      <SdkworkThemeProvider defaultTheme="light">
+        <SdkworkBoardSubscriptionSurface
+          onSelectPackage={() => undefined}
+          program={PROGRAM}
+          translate={translate}
+        />
+      </SdkworkThemeProvider>,
+    );
+
+    expect(await screen.findByText("可加入私董会社群")).toBeTruthy();
+    expect(screen.queryByText(/可退出轮次/)).toBeNull();
   });
 
   it("disables the join button when the intake is full", async () => {
@@ -135,7 +155,7 @@ describe("sdkwork-membership-pc-subscription private board surface", () => {
       packageGroupId: "802",
       planId: "plan-board-essential",
       planName: "私董会·启航会员",
-      planRank: "10",
+      planRank: "19",
       price: "9800",
       recommended: false,
       sortWeight: "10",
@@ -146,7 +166,7 @@ describe("sdkwork-membership-pc-subscription private board surface", () => {
       packageGroupId: "803",
       planId: "plan-board-vision",
       planName: "私董会·远见会员",
-      planRank: "30",
+      planRank: "21",
       price: "98000",
       recommended: false,
       sortWeight: "30",
@@ -154,9 +174,9 @@ describe("sdkwork-membership-pc-subscription private board surface", () => {
     const program = {
       ...PROGRAM,
       tiers: [
-        { planRank: 10, maxMembers: 150, memberCount: 10, purchasable: true },
+        { planRank: 19, maxMembers: 150, memberCount: 10, purchasable: true },
         { planRank: 20, maxMembers: 50, memberCount: 12, purchasable: true },
-        { planRank: 30, maxMembers: 20, memberCount: 20, purchasable: false },
+        { planRank: 21, maxMembers: 20, memberCount: 20, purchasable: false },
       ],
     };
     const navigatorPackage = { ...basePackage, planName: "私董会·领航会员" };

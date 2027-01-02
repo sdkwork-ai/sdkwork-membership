@@ -159,6 +159,13 @@ export function SdkworkBoardSubscriptionSurface({
           </div>
         </div>
 
+        <p className="mt-4 rounded-2xl border border-[var(--sdk-color-border-subtle)] bg-[var(--sdk-color-surface-panel-muted)] px-4 py-3 text-xs leading-relaxed text-[var(--sdk-color-text-muted)]">
+          {translate(
+            "token_plan.board.scopeNotice",
+            "私董会会籍仅提供经营学习、同侪小组、私董教练与资源对接；不含投资、融资、股权、退出/跟投/回购等权益，也不赠送平台额度。",
+          )}
+        </p>
+
         {program.enabled && allSoldOut ? (
           <div className="mt-4">
             <StatusNotice title={translate("token_plan.board.soldOutTitle", "本期名额已满")} tone="warning">

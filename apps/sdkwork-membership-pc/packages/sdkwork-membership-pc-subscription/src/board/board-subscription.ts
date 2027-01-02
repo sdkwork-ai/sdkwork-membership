@@ -203,9 +203,13 @@ async function loadBenefitsByRank(
           pageSize: 20,
           planId: String(rank),
         });
+        // The app benefits endpoint is keyed by plan rank, and other catalog
+        // audiences also use rank values in this range. Never let a rank
+        // collision render investment or compute benefits on a board card.
         const benefits = unwrapSdkworkMembershipPageItems<unknown>(payload)
           .map(mapBenefit)
-          .filter((benefit): benefit is SdkworkBoardBenefit => benefit !== null);
+          .filter((benefit): benefit is SdkworkBoardBenefit => benefit !== null)
+          .filter((benefit) => benefit.key.startsWith("private_board_"));
         return [rank, benefits] as const;
       } catch {
         return [rank, [] as SdkworkBoardBenefit[]] as const;
